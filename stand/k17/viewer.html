@@ -1,0 +1,1339 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kestrel 17 · 机体与机构</title>
+<style>__STYLE__</style></head>
+__SHELL____HANGAR__
+<script>
+"use strict";
+loadStand(async ([packed,visibilityBytes,agxBytes])=>{
+const rig=__RIG__, $=s=>document.getElementById(s), C=$("model");
+const gl=C.getContext("webgl2",{alpha:true,antialias:false,preserveDrawingBuffer:true});
+if(!gl){$("notice").textContent="请在启用 WebGL 2 的浏览器打开此文件。";throw Error("WebGL2 unavailable")}
+const ln=new DataView(packed.buffer).getUint32(12,true),g=JSON.parse(new TextDecoder().decode(packed.subarray(20,20+ln))),base=ln+28;
+const typeMap={5121:Uint8Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array};
+function access(i){
+ const a=g.accessors[i],dim={VEC2:2,VEC3:3,VEC4:4,SCALAR:1}[a.type],Ty=typeMap[a.componentType],count=a.count*dim;
+ function view(v,n,cls){const b=g.bufferViews[v.bufferView];return new cls(packed.buffer,base+(b.byteOffset||0)+(v.byteOffset||0),n)}
+ let data=a.bufferView==null?new Ty(count):view(a,count,Ty);
+ if(a.sparse){const s=a.sparse,I=view(s.indices,s.count,typeMap[s.indices.componentType]),V=view(s.values,s.count*dim,Ty);
+ data=data.slice();for(let k=0;k<s.count;k++)data.set(V.subarray(k*dim,(k+1)*dim),I[k]*dim)}
+ return data
+}
+const I=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],rad=Math.PI/180;
+const add=(a,b)=>a.map((v,i)=>v+b[i]),sub=(a,b)=>a.map((v,i)=>v-b[i]),mul=(a,k)=>a.map(v=>v*k),dot=(a,b)=>a.reduce((v,x,i)=>v+x*b[i],0),unit=a=>mul(a,1/(Math.hypot(...a)||1)),cross=([x,y,z],[a,b,c])=>[y*c-z*b,z*a-x*c,x*b-y*a],clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
+function mm(a,b){let c=new Float32Array(16);for(let j=0;j<4;j++)for(let i=0;i<4;i++)for(let k=0;k<4;k++)c[j*4+i]+=a[k*4+i]*b[j*4+k];return c}
+function qm([x,y,z,w],[a,b,c,d]){return [w*a+x*d+y*c-z*b,w*b+y*d+z*a-x*c,w*c+z*d+x*b-y*a,w*d-x*a-y*b-z*c]}
+function local(n){
+ const [x,y,z,w]=n.rotation,[a,b,c]=n.scale;
+ return [(1-2*(y*y+z*z))*a,2*(x*y+z*w)*a,2*(x*z-y*w)*a,0,2*(x*y-z*w)*b,(1-2*(x*x+z*z))*b,2*(y*z+x*w)*b,0,2*(x*z+y*w)*c,2*(y*z-x*w)*c,(1-2*(x*x+y*y))*c,0,...n.translation,1];
+}
+// Keep all translucent layers, including the blurred turbine, in scene linear light.
+const halfFloat=!!(gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float'));
+const exposureScale=halfFloat?1:.125;
+const prog=gl.createProgram();
+function shader(type,str){let sh=gl.createShader(type);gl.shaderSource(sh,"#version 300 es\n"+str);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));gl.attachShader(prog,sh)}
+shader(gl.VERTEX_SHADER,`precision highp float;
+layout(location=0) in vec3 p;layout(location=1) in vec3 normal;layout(location=4) in vec2 texcoord;out vec2 uv;layout(location=2) in vec3 offset0;layout(location=3) in vec3 normalDelta;
+layout(location=5) in vec4 accessLight;out vec4 baked;uniform mat4 model,vp;uniform float amount;out vec3 N;out vec3 P;out vec3 shaftP;
+void main(){baked=accessLight;uv=texcoord;shaftP=p+offset0*amount;vec4 wp=model*vec4(shaftP,1.);P=wp.xyz;N=transpose(inverse(mat3(model)))*(normal+normalDelta*amount);gl_Position=vp*wp;}`);
+shader(gl.FRAGMENT_SHADER,`precision highp float;
+precision highp sampler2DShadow;
+in vec4 baked;in vec3 N;in vec3 P;in vec3 shaftP;in vec2 uv;
+uniform vec4 color;uniform vec3 eye;uniform vec2 finish;out vec4 result;
+uniform sampler2D skin;uniform sampler2DShadow sunMap;uniform mat4 lightVP;
+uniform float gain,studio,staticWeight,absBank,inFlight;
+uniform vec3 leftCore,rightCore,axis;uniform vec4 glints[4];
+uniform int wheel;uniform float travel;uniform int zone;uniform int kind;uniform vec4 fx;uniform float clockT;uniform vec3 key;uniform float bias;
+float sunshade(vec3 n){
+ vec3 fc=(lightVP*vec4(P+.0065*bias*n,1.)).xyz*.5+.5;
+ if(any(greaterThan(abs(fc.xy-.5),vec2(.499))))return 1.;
+ float vis=0.;
+ for(int j=-1;j<=1;j++)for(int k=-1;k<=1;k++){
+  vec2 d=vec2(float(j),float(k))*.000526;
+  vis+=texture(sunMap,vec3(fc.xy+d,fc.z-.00010*bias));
+ }
+ return vis/9.;
+}
+float hash(vec2 a){
+ vec3 v0=fract(a.xyx*vec3(.1031,.0931,.0973));v0+=dot(v0,v0.yzx+33.33);return fract((v0.x+v0.y)*v0.z);
+}
+float cells(vec2 p){
+ vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+// Broad studio lights. Diffuse uses the solid angle at the surface and the
+// gloss lobe follows the closest point on each rectangular reflection.
+vec3 softbox(vec3 light,vec2 size,float watts,vec3 tint,float accessV,
+             vec3 n,vec3 v,vec3 diffuse,vec3 f0,float rough){
+ vec3 delta=light-P;
+ bool cabinFill=(zone==118&&watts<2.);
+ float d2=max(dot(delta,delta),cabinFill?.027:.2);
+ vec3 l=delta*inversesqrt(d2);
+ float R=length(size)*.25*inversesqrt(d2);
+ float ndl=dot(n,l);
+ if(ndl< -R||accessV<=.0001)return vec3(0.);
+ float cosI=ndl<R?(ndl+R)*(ndl+R)/(4.*R):ndl;
+ vec3 z=normalize(cabinFill?light-vec3(.073*sign(light.x),.758,6.865):light);
+ float facing=clamp(dot(l,z),0.,1.);
+ float geom=watts*.10132*facing/(d2+size.x*size.y*.12);
+ vec3 X=normalize(cross(vec3(0.,1.,0.),z)),Y=cross(z,X);
+ vec3 ray=reflect(-v,n);
+ vec3 hit=ray*(dot(delta,z)/max(.08,dot(ray,z)))-delta;
+ vec2 uv=clamp(vec2(dot(X,hit),dot(Y,hit)),-size*.5,size*.5);
+ vec3 h=normalize(v+normalize(delta+X*uv.x+Y*uv.y));
+ float vh=clamp(dot(v,h),0.,1.),nh=max(dot(n,h),0.);
+ float nv=max(.035,dot(n,v)),nl=max(.02,cosI);
+ float alpha=max(.02,rough*rough);
+ vec2 extent=size*(.22*inversesqrt(d2));
+ float a=alpha+.32*min(extent.x,extent.y);
+ float den=1.+(a*a-1.)*nh*nh;
+ float lobes=a*a/(den*den*max(1.,(1.+extent.x/alpha)*(1.+extent.y/alpha)));
+ float k=alpha*.5;
+ float G=.25/(mix(nl,1.,k)*mix(nv,1.,k));
+ vec3 F=f0+(1.-f0)*pow(1.-vh,5.);
+ return accessV*geom*tint*cosI*(diffuse+min(vec3(8.),F*lobes*G));
+}
+// Fraction of the shutter interval covered by the same 16 swept blades
+// as the Blender mesh, integrated in the rotating shaft's local space.
+float stripIntegral(float x,float width){
+ return floor(x)*width+min(fract(x),width);
+}
+void main(){
+ if(wheel!=0&&fx.w>.07){
+   float radius=length(shaftP.xy);
+   if(zone==97){
+     if(radius<.112||radius>.4515)discard;
+     float u=clamp((radius-.1053)/.3462,0.,1.);
+     float a=atan(float(wheel)*shaftP.x,shaftP.y);
+     float pitch=.392699082;
+     float turn=(a-.057+.073*u+.203*u*u)/pitch;
+     float width=mix(.52,.656,u);
+     float span=max(.001,travel/pitch);
+     float x=turn+width*.5;
+     float covered=(stripIntegral(x+.5*span,width)-stripIntegral(x-.5*span,width))/span;
+     float edge=(stripIntegral(x+.5*span,.04)-stripIntegral(x-.5*span,.04))/span;
+     float h=fx.w,hot=h*h;
+     float glint=.87+.13*cos(turn*6.283185);
+     vec3 metal=mix(vec3(.003,.002,.0017),vec3(.365,.038,.004),hot*hot)*glint;
+     metal+=vec3(.67,.31,.08)*edge*(.12+hot);
+     result=vec4(metal*gain,clamp(covered,0.,1.));
+     return;
+   }
+   if(radius>.1315)discard;
+ }
+ if(kind>=2){
+  float t=clockT;
+  vec2 q=uv;
+  float flow=kind==2?2.4:21.;
+  float eddy=cells(vec2(uv.x*flow*2.-t*flow,uv.y*63.+t*.17))-.5;
+  float s=cells(vec2(uv.x*flow*6.-t*flow*1.81,uv.y*163.+.31*t))-.5;
+  q.x+=(.78*eddy+.22*s)*(kind==2?.087:.016)*(.38+uv.x);
+  vec4 c=texture(skin,vec2(clamp(q.x,.001,.999),q.y));
+  if(kind==2){
+   float a=c.a*fx.z*(.94+.62*eddy+.47*s)*smoothstep(.001,.19,abs(dot(normalize(N),normalize(eye-P))));
+   result=vec4(c.rgb*gain*vec3(2.1,2.25,2.35),a);
+  }else{
+   float intensity=fx.y*(.95+.42*eddy+.48*s)*(.92+.08*sin(t*72.+uv.x*22.));
+   result=vec4(c.rgb*gain*vec3(2.5,2.42,2.79),c.a*intensity*1.04);
+  }
+  return;
+ }
+ vec3 n=normalize(N),v=normalize(eye-P);
+ if(dot(n,v)<0.)n=-n;
+ float m=finish.x,r=finish.y;
+ float f=clamp(dot(n,v),0.,1.), sky=n.y*.5+.5;
+ bool paint=kind==1;
+ vec3 pigment=kind==1?texture(skin,uv).rgb:vec3(1.);
+ vec3 base=color.rgb*pigment;
+ if(kind==1){
+    float grain=cells(uv*vec2(4178.,6290.))-.5;
+    r=clamp(r+(.84-pigment.r)*.29+grain*.084,.39,.91);
+    base*=1.+grain*.028;
+ }
+ // AO only attenuates the indirect field. Dynamic parts rely more on
+ // the live shadow map so a stowed undercarriage cannot stain the skin.
+ float accessV=mix(.82,baked.r,staticWeight);
+ float ao=mix(.10,1.,smoothstep(.02,1.,accessV));
+ float sunlight=sunshade(n);
+ float keyVis=mix(sunlight,baked.g,studio*.78*staticWeight*(1.-smoothstep(.04,.62,absBank)));
+ float rimVis=mix(.23+.77*ao,baked.b,.93*staticWeight);
+ float fillVis=mix(ao,baked.a,.84*staticWeight);
+
+ float grain=cells(shaftP.xy*87.+shaftP.z*vec2(71.,18.))-.5;
+ if(!paint&&m>.35){
+    base*=.881+grain*.16;
+    r=clamp(r+grain*.079,.12,.94);
+ }
+ vec3 f0=mix(vec3(paint?.022:.04),base,m);
+ vec3 kd=base*(1.-m);
+ vec3 keyPoint=mix(key*19.2,vec3(-13.,11.,9.),studio);
+ vec3 lit=softbox(keyPoint,vec2(3.7,7.),5060.,vec3(1.,.941,.863),keyVis,n,v,kd,f0,r);
+ lit+=softbox(vec3(13.,9.,6.),vec2(10.,14.),815.,vec3(.77,.86,1.),fillVis,n,v,kd,f0,r);
+ lit+=softbox(vec3(5.,6.,-13.),vec2(10.,2.3),2830.,vec3(1.,.935,.86),rimVis*mix(.65,1.,studio),n,v,kd,f0,r);
+ lit+=softbox(vec3(-4.,13.,0.),vec2(1.1,17.),430.,vec3(.90,.96,1.),ao,n,v,kd,f0,r);
+ lit+=softbox(vec3(0.,-4.,3.86),vec2(6.2,2.9),214.,vec3(.88,.925,1.),sqrt(ao),n,v,kd,f0,r);
+ lit+=softbox(vec3(4.1,-5.2,-4.7),vec2(6.3,3.41),427.,vec3(.86,.93,1.),sqrt(ao),n,v,kd,f0,r);
+ lit+=softbox(vec3(1.65,-5.61,-1.22),vec2(2.1,8.7),236.,vec3(.913,.935,1.),sqrt(ao),n,v,kd,f0,r);
+ lit+=softbox(vec3(1.,2.,13.),vec2(8.,4.),415.,vec3(1.,.86,.76),ao,n,v,kd,f0,r);
+ vec3 ambient=vec3(.125,.134,.158)*mix(.595,1.04,sky);
+ vec3 indirect=ambient*(kd+f0*(1.-r*.23))*ao;
+ // Light returning from the warm underside and opposing panels.
+ indirect+=kd*vec3(.071,.057,.043)*(.61+.39*(1.-sky))*sqrt(ao);
+ lit+=indirect;
+ if(inFlight>0.){
+    float skylight=.12+.78*max(0.,dot(n,normalize(vec3(.44,1.,.23))));
+    lit+=inFlight*(kd*vec3(.81,.89,1.)*skylight + f0*(.24+.28*sky));
+ }
+ if(zone==118){
+    // The deck sits behind the opaque cowl and smoked windshield.
+    lit*=.32;
+    lit+=softbox(vec3(-.192,.84264,6.5805),vec2(.214,.051),1.49,vec3(.859,.936,1.),.82,n,v,kd,f0,r);
+    lit+=softbox(vec3( .192,.84264,6.5805),vec2(.214,.051),1.05,vec3(1.,.877,.752),.82,n,v,kd,f0,r);
+ }
+ if(zone>=45&&zone<=49)lit+=kd*vec3(.185,.222,.235);
+ if(zone==54||zone==55)lit+=base*.35;
+ // Thin strip reflections run across the turned faces of the collar.
+ if(zone>=32&&zone<=39&&zone!=36&&zone!=37){
+    vec3 reflectedMetal=reflect(-v,n);
+    float strip=1.-smoothstep(.05,.27,abs(reflectedMetal.y+.29*reflectedMetal.x-.34));
+    float glimmer=cells(vec2(shaftP.x*810.,length(shaftP.yz)*163.))-.5;
+    lit+=f0*(.055+strip*.54+glimmer*.082)*sqrt(ao);
+ }
+ if(zone==75||zone==76||zone==21||zone==22)lit*=.30+.45*ao;
+ if((zone==25||zone==26||zone==29)&&P.z< -7.8)lit*=.62;
+ if(zone==11||zone==12||zone==13)lit*=vec3(.92,.97,.98);
+ vec3 reflected=reflect(-v,n);
+ float fresnel=pow(1.-f,5.);
+ lit+=fresnel*vec3(.15,.165,.19)*(.27+.73*sky)*(1.-.67*r)*ao;
+ if(color.a<.96){
+    float stripe=1.-smoothstep(.035,.14,abs(reflected.x+.34));
+    lit+=vec3(.24,.32,.43)*pow(max(reflected.y,0.),4.)*.18+
+         vec3(.79,.89,1.)*stripe*smoothstep(.06,.59,reflected.y)*.24;
+ }
+ if(zone>=51&&zone<=55)lit+=base*2.1;
+ // Light spill is measured relative to the rotating airframe, not a
+ // screen-space halo. The two sources remain on the shafts during yaw.
+ vec3 dL=P-leftCore,dR=P-rightCore;
+ vec3 dp=dot(dL,dL)<dot(dR,dR)?dL:dR;
+ float deep=dot(dp,axis),radius=length(dp-deep*axis);
+ float h=fx.w;
+ // The concave underside of the engine fairing is screened from the
+ // rear softbox. Keep the collar's narrow glints outside the dark throat.
+ float recess=(1.-smoothstep(.46,.72,radius))*(1.-smoothstep(-.11,.07,deep))*smoothstep(-1.47,-1.22,deep);
+ if(zone==27||zone==26||zone==25)lit*=1.-.89*recess;
+ if(deep<1.6&&radius<1.7){
+    float under=(1.-smoothstep(-.74,-.20,dot(n,vec3(0.,1.,0.))))*smoothstep(.50,.84,radius);
+    lit*=1.-.39*under*(1.-smoothstep(.7,1.6,deep))*(1.-smoothstep(1.26,1.7,radius));
+ }
+ if(radius<1.24&&deep<.47&&deep> -1.52){
+   float j=cells(vec2(shaftP.x+shaftP.z,shaftP.y-shaftP.z)*19.+vec2(.64,-.22)*clockT);
+   float plume=cells(shaftP.xy*6.+vec2(-.88,.39)*clockT);
+   float flutter=.33+.64*j+.62*plume+.035*sin(39.*clockT);
+   float heat=pow(h,2.55)*flutter;
+   float core=smoothstep(.045,.43,h)*(.045+.68*pow(h,4.61))*flutter;
+   vec3 amber=vec3(1.,.041+.124*h,.004+.017*h);
+   vec3 orange=vec3(1.,.019+.058*h,.0035+.004*h);
+   if(zone>=91&&zone<=94){
+      vec3 emit=zone==91?orange*3.2:zone==92?amber*6.4:zone==93?vec3(1.,.265,.041)*11.0:vec3(1.,.59,.20)*23.;
+      lit=.012*lit+core*emit;
+   }else if(zone>=83&&zone<=85||zone==95||zone==96){
+      float dist=clamp((-deep-.06)/1.07,0.,1.);
+      float shade=1.-.946*dist;
+      float k=zone==96?3.85:zone==95?.74:zone==85?1.57:zone==84?.52:.152;
+      float angle=atan(dp.y,dp.x);
+      float bands=.83+.17*cos(18.*angle+deep*2.3+plume);
+      lit*=.025+.018*h;
+      lit+=mix(orange,amber,zone==85||zone==96?1.:.29)*heat*k*shade*bands*(.89+.55*(1.-f));
+   }else{
+      float toward=max(dot(n,-normalize(dp)),0.);
+      float aperture=1.-smoothstep(.47,.83,radius);
+      float spill=aperture*(.014+.64*toward)*exp(-abs(deep)*1.48);
+      lit+=amber*heat*spill*(.45+m);
+   }
+ }
+ if(fx.y>.001&&kind==0&&m>.5&&deep<-.3&&radius<1.)
+     lit+=vec3(.7,.30,.115)*fx.y*smoothstep(.33,1.19,-deep)*.128;
+ for(int i=0;i<4;i++)if(glints[i].w>.002){
+   vec3 v0=glints[i].xyz-P;
+   float fall=1./(1.+dot(v0,v0)*(i<2?23.:7.));
+   lit+=glints[i].w*fall*fall*(.25+.75*max(0.,dot(n,normalize(v0))))*(i<2?vec3(.092,2.83,8.62):vec3(7.41,2.51,.448));
+ }
+ if(zone==118){
+   float edge= smoothstep(.02,.129,dot(base,vec3(.24,.66,.10)));
+   lit*=mix(.071,.62,edge);
+ }
+ result=vec4(min(max(lit,vec3(.0)),vec3(54.))*gain,color.a);
+}
+`);
+gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);const U={};for(const nm of ['model','vp','eye','color','finish','amount','kind','fx','clockT','skin','sunMap','lightVP','key','bias','zone','wheel','travel','gain','studio','staticWeight','leftCore','rightCore','axis','absBank','glints','inFlight'])U[nm]=gl.getUniformLocation(prog,nm);
+gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+const opaque=[],glass=[],clouds=[],flames=[],world=[],sweeps=[];
+const textures=g.images.map(()=>gl.createTexture());
+const texturesReady=Promise.all(g.images.map(async(im,i)=>{
+ const b=g.bufferViews[im.bufferView],start=base+(b.byteOffset||0);
+ const data=packed.subarray(start,start+b.byteLength);
+ const bitmap=await createImageBitmap(new Blob([data],{type:im.mimeType}),{premultiplyAlpha:'none',colorSpaceConversion:'none'});
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,textures[i]);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.SRGB8_ALPHA8,gl.RGBA,gl.UNSIGNED_BYTE,bitmap);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+ gl.generateMipmap(gl.TEXTURE_2D);bitmap.close()
+}));
+function gpu(buf,loc){
+ if(buf==null)return;
+ let type=loc<0?gl.ELEMENT_ARRAY_BUFFER:gl.ARRAY_BUFFER;
+ gl.bindBuffer(type,gl.createBuffer());gl.bufferData(type,access(buf),gl.STATIC_DRAW);
+ if(loc>=0){gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,loc===4?2:3,gl.FLOAT,false,0,0)}
+}
+const rest=g.nodes.map(n=>({translation:n.translation||[0,0,0],rotation:n.rotation||[0,0,0,1],scale:n.scale||[1,1,1],weights:n.weights||[0]}));
+const visibilityBuffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,visibilityBuffer);
+gl.bufferData(gl.ARRAY_BUFFER,visibilityBytes,gl.STATIC_DRAW);gl.vertexAttrib4f(5,1,1,1,1);
+let lightOffset=0;
+g.nodes.forEach((o,id)=>{
+ if(o.mesh==null||o.name.startsWith('VFX  /'))return;
+ g.meshes[o.mesh].primitives.forEach(p=>{
+  const vao=gl.createVertexArray();gl.bindVertexArray(vao);
+  gpu(p.attributes.POSITION,0);gpu(p.attributes.NORMAL,1);
+  if(o.name.startsWith('FX  /  Mach')){flames.push({id});return}
+  if(p.targets){gpu(p.targets[0].POSITION,2);gpu(p.targets[0].NORMAL,3)}
+  gpu(p.attributes.TEXCOORD_0,4);gpu(p.indices,-1);
+  if(!/^(FX  \/|H0|R02 )/.test(o.name)){
+    gl.bindBuffer(gl.ARRAY_BUFFER,visibilityBuffer);gl.enableVertexAttribArray(5);
+    gl.vertexAttribPointer(5,4,gl.UNSIGNED_BYTE,true,0,lightOffset);
+    lightOffset+=g.accessors[p.attributes.POSITION].count*4
+  }
+  const mat=g.materials[p.material],s=mat.pbrMetallicRoughness||{},i=g.accessors[p.indices];
+  const source=s.baseColorTexture?g.textures[s.baseColorTexture.index].source:-1;
+  const kind=mat.name.startsWith("81")?3:mat.name.startsWith("82")?2:source>=0?1:0;
+  (kind===3?flames:kind===2?clouds:mat.alphaMode==="BLEND"?glass:opaque).push({vao,id,kind,loose:/^(B0|D1|G0|C0[13457]|P0|E0|W0[4567]|T06|副翼|襟翼|方向舵)/.test(o.name),zone:o.name.startsWith('C08 ')?118:Number(mat.name.slice(0,2))||0,source,color:s.baseColorFactor||[.72,.67,.62,1],metal:s.metallicFactor??1,rough:s.roughnessFactor??1,count:i.count,type:i.componentType})
+ })
+});
+gl.bindVertexArray(null);
+if(lightOffset!==visibilityBytes.length)throw Error('Light cache does not match this airframe');
+// This annulus is used only during motion. Hardware depth testing keeps
+// the stationary holder and the moving gimbal in front of the rotor.
+const wheelSide=g.nodes.map(o=>o.name.startsWith('R02 ')?(o.name.endsWith('.L')?1:-1):0);
+for(const [id,side] of wheelSide.entries()){
+ if(!side)continue;
+ const vao=gl.createVertexArray();gl.bindVertexArray(vao);
+ const vertices=new Float32Array([-.46,-.46,0,.46,-.46,0,.46,.46,0,-.46,.46,0]);
+ gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
+ gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+ gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+ gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array([0,1,2,0,2,3]),gl.STATIC_DRAW);
+ sweeps.push({vao,id,zone:97,source:-1,kind:0,color:[0,0,0,1],metal:1,rough:.44,count:6,type:gl.UNSIGNED_SHORT});
+}
+gl.bindVertexArray(null);
+function paint(batch,pose){let last=-1;for(const p of batch){
+ if(last!==p.id){gl.uniformMatrix4fv(U.model,false,world[p.id]);gl.uniform1f(U.amount,pose[p.id].weights[0]);last=p.id}
+ const fly=g.nodes[p.id].name.startsWith('B04 ') ? clamp((values['shot'+g.nodes[p.id].name.slice(-1)]-.075)*6,0,1):0;
+ gl.uniform1f(U.inFlight,fly);gl.uniform1f(U.staticWeight,(spread>.001?.32:(p.loose?.29:1))*(1.-fly));
+ gl.uniform1i(U.wheel,wheelSide[p.id]);gl.uniform1i(U.kind,p.kind);gl.uniform1i(U.zone,p.zone);gl.bindTexture(gl.TEXTURE_2D,textures[Math.max(0,p.source)]);
+ gl.uniform4fv(U.color,p.color);gl.uniform2f(U.finish,p.metal,p.rough);
+ gl.bindVertexArray(p.vao);gl.drawElements(gl.TRIANGLES,p.count,p.type,0)
+}}
+
+
+// A separate depth pass casts real shadows from the animated geometry.
+const shadow=gl.createProgram();
+function compile(type,source){
+ const sh=gl.createShader(type);gl.shaderSource(sh,"#version 300 es\n"+source);gl.compileShader(sh);
+ if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));gl.attachShader(shadow,sh)
+}
+compile(gl.VERTEX_SHADER,"layout(location=0) in vec3 p;layout(location=2) in vec3 delta;uniform float amount;uniform mat4 model,vp;void main(){gl_Position=vp*model*vec4(p+amount*delta,1.);}");
+compile(gl.FRAGMENT_SHADER,"precision highp float;void main(){}");gl.linkProgram(shadow);
+const SU={};for(const key of ['model','vp','amount'])SU[key]=gl.getUniformLocation(shadow,key);
+const lights=[['摄影棚',[-13,11,9]],['左侧斜光',[-1.,.425,-.13]],['右侧斜光',[1.,.425,.13]]];
+let lightVP,lightMode=0,lastFocus='';
+function aimLight(cameraFocus){
+ const sun=unit(lights[lightMode][1]),sx=unit(cross([0,1,0],sun)),sy=cross(sun,sx);
+ const reach=clamp(Math.max(height*.96,height*C.clientWidth/C.clientHeight*.61),1.5,11.8),focus=reach<11.8?cameraFocus:[0,0,0];
+ const id=[lightMode,reach,...focus].join(',');
+ if(id===lastFocus)return;
+ lastFocus=id;dirtyShadow=true;
+ lightVP=[...sx.map((x,i)=>[x/reach,sy[i]/reach,-sun[i]/23,0]).flat(),-dot(focus,sx)/reach,-dot(focus,sy)/reach,0,1];
+ gl.uniform1f(U.studio,lightMode===0?1:0);gl.uniform3fv(U.key,sun);gl.uniform1f(U.bias,reach/11.);
+ gl.uniformMatrix4fv(U.lightVP,false,lightVP)
+}
+
+const sfbo=gl.createFramebuffer(),depthTex=gl.createTexture(),sz=2048;
+gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,depthTex);
+gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT24,sz,sz);
+for(const [p,v0] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],
+ [gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE],[gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL],
+ [gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])
+ gl.texParameteri(gl.TEXTURE_2D,p,v0);
+gl.bindFramebuffer(gl.FRAMEBUFFER,sfbo);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,depthTex,0);
+gl.drawBuffers([gl.NONE]);gl.readBuffer(gl.NONE);
+if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('depth target');
+gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.activeTexture(gl.TEXTURE0);
+gl.uniform1i(U.sunMap,1);gl.uniform1i(U.skin,0);
+let dirtyShadow=true;
+function cast(pose){
+ gl.useProgram(shadow);gl.viewport(0,0,sz,sz);gl.bindFramebuffer(gl.FRAMEBUFFER,sfbo);
+ gl.disable(gl.BLEND);gl.depthMask(true);gl.clear(gl.DEPTH_BUFFER_BIT);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.36,2.3);
+ gl.uniformMatrix4fv(SU.vp,false,lightVP);
+ let last=-1;
+ for(const p of [...opaque,...glass]){
+   if(p.id!==last){gl.uniformMatrix4fv(SU.model,false,world[p.id]);gl.uniform1f(SU.amount,pose[p.id].weights[0]);last=p.id}
+   gl.bindVertexArray(p.vao);gl.drawElements(gl.TRIANGLES,p.count,p.type,0)
+ }
+ gl.disable(gl.POLYGON_OFFSET_FILL);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(prog);dirtyShadow=false
+}
+// Integration in the engine's own coordinates avoids opacity bands when
+// looking along the nozzle. The box only bounds the range of each ray.
+const jet=gl.createProgram();
+function jetStage(type,source){
+ const sh=gl.createShader(type);gl.shaderSource(sh,"#version 300 es\n"+source);gl.compileShader(sh);
+ if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));gl.attachShader(jet,sh)
+}
+jetStage(gl.VERTEX_SHADER,`precision highp float;
+layout(location=0) in vec3 p;uniform mat4 model,vp;
+uniform vec3 ray;out vec3 q;flat out vec3 dir;
+void main(){
+ q=p;dir=inverse(mat3(model))*ray;
+ gl_Position=vp*model*vec4(p,1.);
+}`);
+jetStage(gl.FRAGMENT_SHADER,`precision highp float;
+in vec3 q;flat in vec3 dir;out vec4 frag;
+uniform float t,boost,mach,gain;uniform bool haze;uniform mat4 vp,model;
+float hash(vec2 p){
+ vec3 x=fract(p.xyx*vec3(.1171,.1031,.1109));x+=dot(x,x.zyx+39.91);return fract(x.x*(x.y+x.z));
+}
+float noise2(vec2 xy){
+ vec2 p=floor(xy),f=fract(xy);f=f*f*(3.-2.*f);
+ return mix(mix(hash(p),hash(p+vec2(1,0)),f.x),mix(hash(p+vec2(0,1)),hash(p+1.),f.x),f.y);
+}
+float bell(float k){return exp(-k*k);}
+void main(){
+ vec3 d=normalize(dir);
+ vec3 limb=vec3(1.92,1.92,.5);
+ vec3 bound=vec3(0.,0.,-.5)+sign(d)*limb;
+ vec3 spans=(bound-q)/(d+vec3(.00000001));
+ float path=max(.0,min(spans.x,min(spans.y,spans.z)));
+ if(path<.0001)discard;
+ // Second pass. Integrate a transverse deflection vector over the broader
+ // exhaust wake, including the stretch of hot air after the visible flame.
+ if(haze){
+  float across=max(dot(d.xy,d.xy),.0001);
+  float along=clamp(-dot(q.xy,d.xy)/across,0.,path);
+  vec3 closest=q+d*along;
+  float z=clamp(-closest.z,0.,1.);
+  vec2 tangent=normalize(vec2(-d.y,d.x)+vec2(1.e-5,0.));
+  float r=length(closest.xy),s=dot(closest.xy,tangent);
+  float flow=5.5*t*(.73+.27*mach);
+  vec2 st=vec2(z*23.-flow,s*3.3);
+  vec2 drift=vec2(noise2(st*.46+t*.83),noise2(st*.43+vec2(7.7,-t*.69)))-.5;
+  st+=drift*1.4;
+  vec2 vortex=vec2(noise2(st+vec2(.49,-t*1.8)),noise2(st+vec2(14.,t*1.31)))-.5;
+  vec2 fine=vec2(noise2(st*3.72+t*.39),noise2(st*3.48+vec2(5.,-t*.74)))-.5;
+  float widening=.84+.53*z+.23*drift.x;
+  float mask=(1.-smoothstep(.72*widening,1.29*widening,r));
+  mask*=smoothstep(0.,.052,z)*(1.-smoothstep(.45,1.,z));
+  // The coherent luminous core refracts less than the turbulent boundary.
+  mask*=(.17+.83*smoothstep(.29,.68,z))+.69*bell((r-.775*widening)/.285);
+  // A rear view looks down a long, narrow column. Avoid a seam at
+  // either cap when the nearest point lies exactly on its end.
+  float axial=1.-smoothstep(.002,.085,length(d.xy));
+  mask=mix(mask,(1.-smoothstep(.5,1.2,r))*.48,axial);
+  if(mask<.002)discard;
+  vec2 shift=mask*(vortex*1.07+fine*.78+drift*.33);
+  vec4 samplePt=vp*model*vec4(closest,1.);
+  gl_FragDepth=.5+.5*samplePt.z/samplePt.w;
+  frag=vec4(max(shift,vec2(0.)),max(-shift,vec2(0.)));
+  return;
+ }
+ float ds=path/36.,jitter=.42+.16*hash(gl_FragCoord.xy);
+ float focus=0.,energy=0.;
+ vec3 rgb=vec3(0.);
+ float M=clamp(mach/1.8,0.,1.);
+ vec3 origin=q+d*ds*jitter;
+ float speed=t*(3.6+2.8*boost+1.45*M);
+ float compression=smoothstep(.41,.95,boost)*smoothstep(.19,.86,mach);
+ for(int i=0;i<36;i++){
+  float u=float(i)*ds;
+  vec3 p=origin+u*d;
+  float z=clamp(-p.z,0.,1.);
+  vec2 xy=p.xy;
+  vec2 coord=vec2(xy.x*.82+xy.y*.39,xy.y*.79-xy.x*.41);
+  float eddy=noise2(coord*2.36+vec2(z*12.7-speed,-3.1*z+.7*t))-.5;
+  float wave=noise2(coord*5.9+vec2(z*25.-speed*1.82,7.3*z+t*.83))-.5;
+  float strand=noise2(coord*15.+vec2(17.*z-speed*1.93,6.*z+t*1.34))-.5;
+  float shed=eddy+.46*wave+.28*strand;
+  xy+=vec2(eddy,wave)*(.026+.245*z*z);
+  float radius=length(xy);
+  float cell=z*(2.48+1.22*M+.96*z)+.026*shed;
+  float ph=fract(cell);
+  float radius0=1.-.265*z+.032*compression*cos(cell*6.283185);
+  float r=radius*(1.+(.03+.155*z)*shed)/radius0;
+  float flare=.061+.085*z;
+  // A luminous ribbon and an uninterrupted inner stream. Counter-sloped
+  // compression sheets intersect inside it, instead of a string of disks.
+  float diamond=.105+1.49*abs(ph-.5);
+  float shock=bell((r-diamond)/flare)*smoothstep(.02,.34,r)*mix(.135,.86,compression);
+  float reflected=bell((r-(.96-diamond))/(.049+.092*z))*compression;
+  float jacket=bell((r-.79)/(.132+.122*z));
+  float core=exp(-pow(r/(.61+.058*z),3.));
+  // Slim streaks are entrained along the axis, with a much longer
+  // correlation length than the eddies that peel off the outer layer.
+  float strandA=noise2(coord*12.+vec2(z*4.7-speed*.58,1.6*z+t*.55));
+  float streak=(.37+1.43*strandA)*(.75*bell((r-.36)/.085)+.62*bell((r-.148)/.114));
+  float spine=bell((r-.545)/.049)*(.5+strandA);
+  float tail=clamp(z+.09*z*(strand+.72*wave),0.,1.);
+  float fade=pow(max(0.,1.-pow(tail,1.88)),1.24);
+  float filament=clamp(.96+.81*strand+.38*wave+.27*eddy,.15,1.8);
+  float torch=exp(-z*9.8)*exp(-pow(r/.85,3.));
+  float pin=bell((r-.936)/(.049+.06*z))*exp(-z*3.);
+  vec3 cool=mix(vec3(.18,.38,1.),vec3(.12,.31,1.),M);
+  vec3 fire=cool*(.78*jacket+.19*reflected+.22*pin)*filament;
+  fire+=vec3(.28,.30,1.)*(.24*core+.087*bell(r/1.01))*(.84+.61*strand);
+  fire+=vec3(1.,.33,.074)*(.905*shock+.246*core)*(.94-.14*cos(ph*6.283185));
+  fire+=vec3(1.,.87,.65)*(torch*2.09+.32*shock+.073*reflected);
+  fire+=vec3(.965,.642,.385)*(.56*streak+.215*spine);
+  float current=exp(-pow(r/(.405+.045*z),2.4));
+  float threads=bell((r-.24)/.057)+.92*bell((r-.45)/.043)+.8*bell((r-.63)/.058);
+  vec3 plume=mix(vec3(.44,.66,1.),vec3(1.,.72,.29),compression);
+  fire+=plume*(current*(1.03-.579*compression)+.24*threads)*(.45+1.24*strandA);
+  fire*=fade*(.97+.49*shed)*(1.-smoothstep(1.22,1.91,r));
+  float power=fire.x+fire.z;
+  focus+=power*u;energy+=power;
+  rgb+=fire;
+ }
+ if(energy<.002)discard;
+ vec4 pt=vp*model*vec4(origin+d*focus/energy,1.);
+ gl_FragDepth=.5+.5*pt.z/pt.w;
+ rgb*=ds*min(2.25,1./max(length(d.xy),.25))*(.77+boost*.305)*pow(boost,.64);
+ float peak=max(max(rgb.r,rgb.b),.001);
+ float alpha=1.-exp(-1.04*peak);
+ vec3 chroma=pow(clamp(rgb/peak,0.,1.),vec3(2.65));
+ vec3 radiance=chroma*(.1+1.03*min(peak,4.5))*vec3(1.14,.945,1.13);
+ frag=vec4(radiance*alpha*gain,alpha);
+
+}`);
+gl.linkProgram(jet);if(!gl.getProgramParameter(jet,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(jet));
+const JU={};for(const s of ['t','mach','boost','model','vp','ray','gain','haze'])JU[s]=gl.getUniformLocation(jet,s);
+const hullVA=gl.createVertexArray();
+gl.bindVertexArray(hullVA);
+const coords=[];
+for(let i=0;i<8;i++)coords.push(i&1?1.92:-1.92,i&2?1.92:-1.92,i&4?0:-1);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(coords),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+const idx=[];
+for(const [a,b,c,d] of [[0,2,3,1],[4,5,7,6],[0,4,6,2],[1,3,7,5],[0,1,5,4],[2,6,7,3]])idx.push(a,b,c,a,c,d);
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(idx),gl.STATIC_DRAW);
+gl.bindVertexArray(null);
+function jets(vp,D,haze=false){
+ gl.useProgram(jet);gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);
+ gl.uniform1i(JU.haze,haze?1:0);
+ if(haze)gl.blendFunc(gl.ONE,gl.ONE);
+ else gl.blendFuncSeparate(gl.ONE,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+ gl.uniformMatrix4fv(JU.vp,false,vp);gl.uniform3fv(JU.ray,mul(D,-1));
+ gl.uniform1f(JU.gain,exposureScale);gl.uniform1f(JU.mach,values.mach);gl.uniform1f(JU.boost,values.power);
+ gl.bindVertexArray(hullVA);
+ for(let i=0;i<flames.length;i++){
+   gl.uniform1f(JU.t,(mode==='demo'?frame/24:(window.movieTime??performance.now()*.001))+i*7.8);
+   let M=world[flames[i].id];
+   if(haze){
+     M=M.slice();
+     for(let j=0;j<12;j++)M[j]*=j<8?1.35:1.48;
+   }
+   gl.uniformMatrix4fv(JU.model,false,M);gl.drawElements(gl.TRIANGLES,36,gl.UNSIGNED_SHORT,0);
+ }
+ gl.disable(gl.CULL_FACE);gl.bindVertexArray(null);gl.useProgram(prog)
+}
+
+const keys=Object.keys(rig.tables), defaults=Object.fromEntries(keys.map(k=>[k,rig.tables[k][2]]));
+let values={...defaults}, running=false, mode='manual', frame=0, lastCut=-1, startTime=0;
+const clips=g.animations[0].channels.map(({sampler,target})=>({...target,data:access(g.animations[0].samplers[sampler].output)}));
+const blend=(a,b,t)=>a.map((v,j)=>v+(b[j]-v)*t);
+function interpolate(kind,a,b,t){
+ if(kind!=='rotation')return blend(a,b,t);
+ const c=dot(a,b);
+ if(Math.abs(c)>.9999)return unit(blend(a,c<0?mul(b,-1):b,t));
+ const theta=Math.acos(Math.abs(c)),s=Math.sin(theta);
+ return add(mul(a,Math.sin((1-t)*theta)/s),mul(b,Math.sign(c)*Math.sin(t*theta)/s))
+}
+function animatedPose(){
+ const pose=rest.map(o=>({...o}));
+ for(const {node,path,data} of clips){
+  const n=pose[node][path].length,last=data.length/n-1;
+  const t=frame*last/647,a=Math.floor(t),b=Math.min(a+1,last);
+  let v=interpolate(path,data.subarray(a*n,(a+1)*n),data.subarray(b*n,(b+1)*n),t-a);
+  pose[node][path]=path==='rotation'?unit(v):v;
+ }
+ return pose
+}
+const motorParts=g.nodes.map((node,id)=>[id,node.name]).filter(([,n])=>/^(R02|H0[123])  \//.test(n));
+const engineLoad=({rpm,mach,power})=>Math.max(rpm,Math.min(1,.71*mach+.73*power));
+const phaseProfile=rig.shaft;
+let phase=0,lastRotorTime=0,previousLoad=0;
+function demoPhase(at){
+ const i=Math.floor(at),j=Math.min(647,i+1);
+ return phaseProfile[i]+(phaseProfile[j]-phaseProfile[i])*(at-i)
+}
+function spinMotors(now){
+ if(mode!=='manual'){lastRotorTime=0;return}
+ const rpm=engineLoad(values);
+ if(lastRotorTime&&rpm>0){
+  const df=clamp(.024*(now-lastRotorTime),0,12);
+  phase+=.5*(previousLoad+rpm)*df
+ }
+ lastRotorTime=rpm>0?now:0;previousLoad=rpm
+}
+function motorPose(pose){
+ const rpm=engineLoad(values);
+ for(const [id,name] of motorParts){
+  if(name[0]==='R'){
+   const half=.5*phase*rig.rate*(name.endsWith('.L')?1:-1);
+   pose[id].rotation=[0,0,-Math.sin(half),Math.cos(half)]
+  }else{
+   const [on,full]=[[0,.47],[.36,.84],[.69,1]][Number(name[2])-1];
+   const k=.012+.988*clamp((rpm-on)/(full-on),0,1);
+   pose[id].scale=[k,k,1]
+  }
+ }
+}
+const partsFX=g.nodes.map((n,id)=>[id,n.name]).filter(x=>x[1].startsWith('FX  /'));
+const density=()=>clamp(Math.min((values.mach-.83)*4.878,(1.24-values.mach)*4.878),0,1)*values.vapor;
+function manualPose(){
+ const pose=rest.map(o=>({...o}));
+ for(const k of keys){
+  if(['power','mach','vapor','rpm'].includes(k))continue;
+  const [lo,hi,zero,table]=rig.tables[k];
+  let x=values[k];
+  if(k==='steer')x*=clamp((values.gear-.81)/.19,0,1);
+  if(k==='squat')x*=clamp((values.gear-.85)/.15,0,1);
+  if(x===zero)continue;
+  for(const [id,kind,vs] of table){
+   const sample=v=>{
+    const u=(v-lo)/(hi-lo)*(vs.length-1),i=Math.min(vs.length-2,Math.floor(u));
+    return interpolate(kind,vs[i],vs[i+1],u-i)
+   };
+   // Both the brake and differential roll drive this pair of jacks.
+   // Sample a single extension to keep the pins aligned under mixed input.
+   const servo=g.nodes[id].name.startsWith('W07 ');
+   if(servo&&k==='roll'&&values.brake>0)continue;
+   let at=x;
+   if(servo&&k==='brake'){
+    const s=g.nodes[id].name.includes('.L')?1:-1;
+    at=Math.min(56/48,x+Math.max(0,-s*values.roll*13/48));
+   }
+   const v=sample(at),origin=sample(zero),node=pose[id];
+   if(kind==='rotation'){
+    const inv=[-origin[0],-origin[1],-origin[2],origin[3]];
+    node.rotation=unit(qm(qm(v,inv),node.rotation))
+   }else node[kind]=add(node[kind],sub(v,origin))
+  }
+ }
+ motorPose(pose);
+ for(const [id,name] of partsFX){
+  const a=density();
+  if(name.includes('Vapor')){
+   const h=a<=0?0:.0001+.9999*Math.sqrt(a);pose[id].scale=[h,h,h]
+  }else{
+   const r=(.267+.316*values['iris'+name.slice(-1)])*(.0001+.9999*Math.min(1,values.power*10));
+   pose[id].scale=values.power<=0?[0,0,0]:[r,r,.0001+values.power*(3.85+3.97*Math.min(1.75,values.mach))]
+  }
+ }
+ for(const [id] of rig.tables.roll[3]){
+  const name=g.nodes[id].name,limit=name.includes('Aileron')?32:name.includes('Spoiler')?56:0;
+  if(limit){
+   const [s,,,c]=pose[id].rotation,h=clamp(Math.atan2(s,c),-limit*rad/2,limit*rad/2);
+   pose[id].rotation=[Math.sin(h),0,0,Math.cos(h)]
+  }
+ }
+ return pose
+}
+const views=[
+ ['整机',[1.06,1.3,1.51],[1.54,.705,-2.14],22.35,16.1],
+ ['机翼',[.06,.54,-1],[-.18,.47,-1.66],23.1,13.7],
+ ['机腹',[.86,-.4,.53],[-.11,-.36,.82],14,8.4],
+ ['座舱',[1,.43,.47],[0,2.21,3.04],11.45,6.9],
+ ['喷口',[.47,.29,-1],[0,.50,-8.15],7.5,4.6],
+ ['俯仰',[.94,.51,.62],[.88,1.05,-1.31],23.2,13.1],
+ ['收轮',[.95,.27,1.26],[1.23,.43,-1.81],22.3,12.4],
+ ['正面',[0,0,1],[0,.7,0],21.7,11],
+ ['机背',[.105,1,-.45],[.31,1.15,-3.53],16.55,8.6],
+ ['高速',[.98,.256,-.39],[.35,.22,-4.2],33.3,16.8],
+ ['喷流',[1,.313,-.58],[0,.47,-12.95],17.85,8.3],
+ ['掠过',[-.77,.435,-1.06],[-.45,.03,-4.97],31.6,17.3],
+ ['蒙皮近景',[.78,.69,.41],[1.79,1.22,-2.02],3.78,2.24],
+ ['涡轮特写',[.022,.018,-1],[1.143,.30,-8.994],2.85,1.77],
+ ['双发后视',[.097,.083,-1],[0,.41,-8.776],4.96,2.78],
+ ['座舱侧面',[1,0,0],[0,.944,4.57],10.72,4.02],
+ ['前罩特写',[.71,.49,.86],[0,.72,7.075],1.94,1.22],
+ ['左翼根',[.55,.99,-.64],[1.24,.406,3.676],1.64,1.13],
+ ['右翼根',[-.55,.99,-.64],[-1.24,.406,3.676],1.64,1.13],
+ ['翼根仰视',[-.61,-1,-.56],[-1.24,.35,3.73],1.71,1.17],
+ ['双翼俯视',[0,1,-.095],[0,.55,3.86],5.82,3.14],
+ ['后缘特写',[.89,.44,-1],[1.255,.365,3.399],1.035,.696],
+ ['前缘特写',[.64,.73,.745],[1.185,.438,4.084],1.42,.93],
+ ['机腹折线 · 正侧视图',[1,0,0],[0,1.13,0],20.41,5.11],
+ ['双座舱 · 座椅与操纵台',[.52,1,.45],[0,1.022,3.678],4.77,2.86],
+ ['后座 · 仪表与操纵杆',[.022,.78,-.64],[0,1.222,3.685],1.423,.891],
+ ['舱盖 · 铰座与撑杆',[.92,.37,.69],[.26,1.955,2.57],4.17,2.51],
+ ['后翼根 · 上盖板',[.395,1,-.69],[2.55,.323,-4.608],2.044,1.25],
+ ['后翼根 · 下盖板',[.43,-1,-.76],[2.54,.18,-4.601],2.114,1.29],
+ ['主散热器 · 直列鳍片',[.688,.905,-.512],[1.986,1.154,-3.442],1.435,.899],
+ ['前肩 · 百叶窗',[.925,.782,.245],[1.434,.671,2.004],2.075,1.245],
+ ['前轮 · 转向与减震',[.93,-.255,.83],[0,-1.23,3.86],2.98,1.863],
+ ['主轮 · 制动与支柱',[.921,-.203,-.492],[1.56,-1.19,-1.757],3.023,1.89],
+ ['轮舱 · 管路与舱门',[.131,-1,-.233],[1.56,.104,-2.79],2.375,1.48],
+ ['扰流板 · 作动筒',[-.286,.439,-.972],[5.014,.448,-3.701],2.172,1.358],
+ ['襟翼 · 后缘铰链',[.382,1,-.874],[5.264,.235,-4.541],2.341,1.463],
+ ['喷口 · 调节片',[.63,.41,-1],[1.23,.32,-9.12],2.49,1.556],
+ ['进气道 · 固定格栅',[.243,-.145,1],[1.69,-.03,-.28],3.37,2.1],
+ ['尾翼 · 方向舵',[.958,.237,-.624],[2.667,2.18,-7.818],3.32,2.077],
+ ['机鼻 · 滑门闭合',[.899,.493,.19],[.801,.413,6.53],1.415,.887],
+ ['机背 · 低侧视角',[1,.178,.027],[.996,1.357,-1.92],5.56,2.146],
+ ['主散热器 · 侧缘',[.931,.526,.15],[1.976,1.142,-3.449],1.779,.946],
+ ['外肩 · 窄格栅',[.76,.998,.234],[1.965,1.166,-1.262],1.772,1.11],
+ ['内肩 · 泄流窗',[.25,.91,-.6],[1.133,1.31,-1.74],.862,.535],
+ ['机腹 · 双排泄流口',[.256,-.893,.42],[.097,-.589,.107],1.921,1.201],
+ ['发动机舱 · 侧格栅',[1,-.46,-.269],[1.967,.106,-5.935],1.38,.863],
+ ['主轮 · 剪式扭力臂',[.725,-.19,.95],[1.56,-1.124,-1.64],1.986,1.241],
+ ['前轮舱 · 管线', [.133,-1,.386],[0,.069,4.824],1.79,1.12],
+ ['主轮舱 · 液压组件',[-.191,-1,-.284],[1.753,.016,-2.317],1.704,1.065],
+ ['翼肩 · 盖板接合',[.66,.71,.513],[1.753,1.238,-.686],2.114,1.323],
+ ['机背 · 覆盖甲分解',[.786,1,.37],[0,1.602,-2.133],6.892,4.327],
+ ['机腹 · 六联挂舱',[.067,-1,.004],[0,-.585,.167],7.66,3.48],
+ ['前舱 · 弹体与挂架',[.091,-1,.009],[0,-.435,1.96],2.99,1.84],
+ ['导弹 · 跟随飞行',[.92,-.231,.347],[0,-.818,2.1],5.46,3.14],
+ ['导弹 · 编队分离',[.955,-.443,.254],[0,-1.12,3.09],16.84,7.91],
+ ['激光 · 左侧展开',[1,.622,.643],[.836,.39,6.585],1.54,.97],
+ ['激光 · 双侧联动',[.325,.643,1],[0,.418,7.249],5.09,2.95],
+ ['舱盖 · 后部铰座',[.98,.58,.22],[.084,1.685,1.032],1.513,.961],
+ ['舱盖 · 轴销与线束',[1,.43,-.304],[.203,1.689,.765],.841,.526],
+ ['翼肩 · 接缝与检修盖',[.282,1,-1.163],[1.599,1.197,-2.014],3.37,2.135],
+ ['后舱 · 弹尾与舱壁',[.104,-1,-.008],[0,-.71,-1.64],3.129,1.886],
+ ['主挂架 · 内部管路',[.118,-1,.027],[.027,-.436,1.831],1.646,.958],
+ ['激光 · 右侧展开',[-1,.55,.647],[-.836,.39,6.58],1.533,.963],
+ ['激光 · 光学镜组',[.389,.297,1],[.844,.385,6.889],.764,.478],
+ ['激光 · 滑门半开',[.911,.759,.298],[.784,.345,6.614],1.076,.673],
+ ['机鼻 · 雷达罩弧面',[0,.252,1],[0,.246,7.644],1.51,.944],
+ ['进气口 · 弧形收边',[.48,.324,1],[1.62,.63,1.77],1.46,.913],
+ ['前罩 · 半锥侧面',[1,.189,.053],[0,.708,7.245],1.295,.81],
+ ['前罩 · 舱内鳍片',[.036,.176,-1],[0,.761,6.851],.808,.4],
+ ['前罩 · 正上方',[0,1,.0001],[0,.686,7.238],1.603,1.234],
+ ['主翼根 · 前缘接合',[1,.346,.705],[2.46,.576,-.18],1.82,1.138],
+ ['主翼根 · 右侧仰视',[-1,-.136,.35],[-2.46,.563,-.33],1.91,1.194],
+ ['主翼根 · 翼肩上方',[.89,1.02,.64],[2.43,.717,-.39],2.055,1.284],
+ ['垂尾根 · 贴合面',[1,.32,.024],[1.89,.723,-6.315],5.49,2.745],
+ ['垂尾根 · 外侧检修盖',[.94,.305,-.625],[1.97,.635,-6.86],3.34,2.088],
+ ['垂尾根 · 内侧接缝',[-.623,1.32,-.77],[1.8,.881,-6.86],3.28,2.05],
+ ['侧板 · 喷口收边',[1,.092,-.46],[1.942,.648,-8.103],1.24,.775],
+ ['侧板 · 检修锁扣',[1,.212,-.29],[2.022,.579,-6.874],.896,.56]
+];
+let ready=false,camID=0,yaw,el,center,zoom,side,up,height,requested=false,follow=true;
+function elem(parent,name,cls,txt){
+ let e=document.createElement(name);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;parent.appendChild(e);return e
+}
+const viewBtns=[0,7,8,1,2,3,4].map(i=>{
+ const [name]=views[i];
+ const b=elem($('views'),'button','',name);b.dataset.view=i;b.onclick=()=>{follow=false;view(i)};return b
+});
+let spread=0;
+const plates=g.nodes.map((node,i)=>{
+ const match=/^([AM])0([1-9])  /.exec(node.name||'');
+ if(!match)return null;
+ const idx=Number(match[2])-1,s=node.name.endsWith('.R')?-1:node.name.endsWith('.L')?1:0;
+ const arm=match[1]==='A';
+ const row=arm?Math.floor(idx/3):idx;
+ const x=arm?[0,.283,.523][idx%3]:.528;
+ const lift=arm?[1.035,.722,.392][idx%3]:.666;
+ return [i,[x*s,lift,(1-row)*.275]]
+}).filter(Boolean);
+function separate(value){
+ spread=value;dirtyShadow=true;
+ $('plateSpread').value=String(Math.round(value*100));
+ $('plateValue').textContent=Math.round(value*100)+'%';
+ $('plateSpread').style.setProperty('--p1','0%');$('plateSpread').style.setProperty('--p2',value*100+'%');
+ request()
+}
+$('plateSpread').oninput=e=>separate(+e.target.value/100);
+function view(i){
+ $('platePanel').hidden=![50,49,40].includes(i);
+ separate(i===50?.86:0);
+ $('inspect').setAttribute('aria-pressed',i===12);
+ $('details').value=i>=23?String(i):'';
+ camID=i;let [,d,t]=views[i];center=t.slice();zoom=1;
+ yaw=Math.atan2(d[0],d[2]);el=Math.asin(unit(d)[1]);
+ viewBtns.forEach(b=>b.classList.toggle('on',i===+b.dataset.view));
+ document.querySelectorAll('[data-camera-view]').forEach(b=>b.classList.toggle('on',i===+b.dataset.cameraView));
+ request()
+}
+// The scene and blurred blade coverage are composited before the display
+// transform. A 48³ LUT samples the Blender project's exact OCIO settings.
+const filmLut=gl.createTexture(),quad=gl.createVertexArray();
+gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_3D,filmLut);
+gl.texImage3D(gl.TEXTURE_3D,0,gl.RGB8,48,48,48,0,gl.RGB,gl.UNSIGNED_BYTE,agxBytes);
+for(const [p,s] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_R,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_3D,p,s);
+gl.activeTexture(gl.TEXTURE0);
+function fullscreen(src){
+ const program=gl.createProgram();
+ for(const [type,body] of [[gl.VERTEX_SHADER,`out vec2 uv;
+ void main(){
+   uv=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));
+   gl_Position=vec4(uv*2.-1.,0.,1.);
+ }`],[gl.FRAGMENT_SHADER,'precision highp float;precision highp sampler3D;in vec2 uv;out vec4 rgba;\n'+src]]){
+    let s=gl.createShader(type);gl.shaderSource(s,'#version 300 es\n'+body);
+    gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(program,s)
+ }
+ gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+ const u={program};
+ for(const key of ['source','stepUV','filterLight','tone','soft','wide','halo','exposure','distortion','skyNoise','atmosphere','thermal','cloudShift'])u[key]=gl.getUniformLocation(program,key);
+ return u
+}
+const down=fullscreen(`
+ uniform sampler2D source;uniform vec2 stepUV;uniform float filterLight;
+ void main(){
+    vec2 a=stepUV,b=a*vec2(-1.,1.);
+    vec3 s=(texture(source,uv+a).rgb+texture(source,uv-a).rgb+
+            texture(source,uv+b).rgb+texture(source,uv-b).rgb)*.25;
+    if(filterLight>0.){
+       s/=filterLight;
+       float peak=max(s.r,max(s.g,s.b));
+       s*=smoothstep(1.1,3.8,peak)*min(1.,7./max(peak,.001));
+       s*=filterLight;
+    }
+    rgba=vec4(s,1.);
+ }`);
+const skyNoise=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,skyNoise);
+const cloudsNoise=new Uint8Array(256*256);let cloudSeed=9237;
+for(let i=0;i<cloudsNoise.length;i++){cloudSeed=(Math.imul(cloudSeed,1664525)+1013904223)>>>0;cloudsNoise[i]=cloudSeed>>>24}
+gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,cloudsNoise);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+const output=fullscreen(`
+ uniform sampler2D source,soft,wide,halo;
+ uniform sampler3D tone;
+ uniform float exposure;
+uniform sampler2D distortion,skyNoise;
+ uniform vec2 thermal,cloudShift;
+ uniform int atmosphere;
+ float field(vec2 p){
+    vec2 b=floor(p),d=fract(p);d*=d*(3.-2.*d);
+    return texture(skyNoise,(b+.5+d)/256.).r;
+ }
+ // Wispy cloud layers give the wake details to refract even when no
+ // aircraft geometry lies behind it. Match the existing flight backdrop.
+ vec3 skyColor(vec2 s){
+    vec2 xy=vec2(s.x*cloudShift.x-cloudShift.y,s.y);
+    float cover=field(xy*vec2(2.,4.));
+    float shear=field(xy*vec2(4.,8.))-.5;
+    vec2 pt=xy+vec2(.02*shear,.042*shear+.02*cover+.022*xy.x);
+    float billow=field(pt*vec2(8.,33.));
+    float bank=.43*billow+.27*field(pt*vec2(14.,87.))+.20*field(pt*vec2(29.,173.))+.10*field(pt*vec2(66.,353.));
+    float light=smoothstep(.38,.77,bank+.16*cover);
+    float w=smoothstep(0.,.14,s.y)*(1.-smoothstep(.87,1.,s.y));
+    vec3 horizon=mix(vec3(.47,.593,.705),vec3(.202,.322,.428),smoothstep(.06,1.,s.y));
+    return horizon+vec3(.84,.87,.95)*(.085*light+.048*cover-.045)*w;
+ }
+ void main(){
+    vec4 motion=texture(distortion,uv);
+    vec2 deflect=(motion.rg-motion.ba)*thermal;
+    // Background rays traverse the whole column of turbulent air. Light
+    // emitted inside the column only traverses its near surface.
+    vec2 st=uv+.335*deflect;
+    vec4 base=texture(source,st);
+    vec3 bloom=texture(soft,st).rgb*.022+texture(wide,st).rgb*.023+texture(halo,st).rgb*.017;
+    float aura=clamp(max(bloom.r,max(bloom.g,bloom.b))*exposure*.17,0.,.25);
+    float alpha=base.a+(1.-base.a)*aura;
+    vec3 linear=(base.rgb+bloom)*exposure/max(alpha,.001);
+    vec3 coord=clamp(log2(1.+linear*128.)/log2(8193.),0.,1.);
+    vec3 rgb=texture(tone,(coord*47.+.5)/48.).rgb;
+    rgba=vec4(rgb*alpha,alpha);
+    if(atmosphere>0&&alpha<.999){
+      float fade=atmosphere==2?1.:smoothstep(0.,.075,uv.y)*(1.-smoothstep(.925,1.,uv.y));
+      rgba+=vec4(skyColor(uv+deflect),1.)*((1.-alpha)*fade);
+    }
+ }
+`);
+let targets=[],sceneFB,sceneColor,sceneDepth,sceneWidth=0,sceneHeight=0;
+let heatEnabled=true,hazeFB,hazeRB,hazeTarget;
+const rawFormat=halfFloat?gl.RGBA16F:gl.RGBA8;
+const available=gl.getInternalformatParameter(gl.RENDERBUFFER,rawFormat,gl.SAMPLES);
+const msaa=Array.from(available).filter(x=>x<=4&&x>0).sort((a,b)=>a-b)[0]||0;
+function newSurface(w,h,format=rawFormat){
+ let t=gl.createTexture(),fb=gl.createFramebuffer();
+ gl.bindTexture(gl.TEXTURE_2D,t);
+ gl.texStorage2D(gl.TEXTURE_2D,1,format,w,h);
+ for(const [p,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,p,v);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+ if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Color surface unavailable');
+ return {w,h,t,fb}
+}
+function drawTarget(w,h){
+ if(w!==sceneWidth||h!==sceneHeight){
+   for(const s of targets){gl.deleteTexture(s.t);gl.deleteFramebuffer(s.fb)}
+   if(hazeTarget){
+     gl.deleteTexture(hazeTarget.t);gl.deleteFramebuffer(hazeTarget.fb);
+     if(hazeRB){gl.deleteFramebuffer(hazeFB);gl.deleteRenderbuffer(hazeRB)}
+   }
+   if(sceneDepth)gl.deleteRenderbuffer(sceneDepth);
+   if(sceneColor){gl.deleteRenderbuffer(sceneColor);gl.deleteFramebuffer(sceneFB)}
+   sceneWidth=w;sceneHeight=h;
+   targets=Array.from({length:5},(_,i)=>newSurface(Math.max(1,w>>i),Math.max(1,h>>i)));
+   sceneFB=msaa?gl.createFramebuffer():targets[0].fb;
+   gl.bindFramebuffer(gl.FRAMEBUFFER,sceneFB);
+   const buffer=(slot,fmt)=>{
+     const b=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,b);
+     gl.renderbufferStorageMultisample(gl.RENDERBUFFER,msaa,fmt,w,h);
+     gl.framebufferRenderbuffer(gl.FRAMEBUFFER,slot,gl.RENDERBUFFER,b);return b;
+   };
+   if(msaa)sceneColor=buffer(gl.COLOR_ATTACHMENT0,rawFormat);
+   sceneDepth=buffer(gl.DEPTH_ATTACHMENT,gl.DEPTH_COMPONENT24);
+   if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Scene target unavailable');
+   // Depth-test the wake against the airframe. Store signed refraction
+   // in two positive and two negative channels so crossed plumes add.
+   hazeTarget=newSurface(w,h,gl.RGBA8);
+   hazeFB=msaa?gl.createFramebuffer():hazeTarget.fb;
+   gl.bindFramebuffer(gl.FRAMEBUFFER,hazeFB);
+   if(msaa)hazeRB=buffer(gl.COLOR_ATTACHMENT0,gl.RGBA8);
+   gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,sceneDepth);
+   if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Refraction surface unavailable');
+   gl.bindFramebuffer(gl.FRAMEBUFFER,sceneFB);
+ }else gl.bindFramebuffer(gl.FRAMEBUFFER,sceneFB);
+ gl.viewport(0,0,w,h)
+}
+function display(w,h,fast,bend){
+ if(msaa){
+   if(bend){
+     gl.bindFramebuffer(gl.READ_FRAMEBUFFER,hazeFB);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,hazeTarget.fb);
+     gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST)
+   }
+   gl.bindFramebuffer(gl.READ_FRAMEBUFFER,sceneFB);
+   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,targets[0].fb);
+   gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST)
+ }
+ gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.bindVertexArray(quad);
+ gl.useProgram(down.program);gl.uniform1i(down.source,0);
+ for(let i=1;i<targets.length;i++){
+   const from=targets[i-1],to=targets[i];
+   gl.bindFramebuffer(gl.FRAMEBUFFER,to.fb);gl.viewport(0,0,to.w,to.h);
+   gl.bindTexture(gl.TEXTURE_2D,from.t);
+   gl.uniform2f(down.stepUV,.88/from.w,.88/from.h);
+   gl.uniform1f(down.filterLight,i===1?exposureScale:0);
+   gl.drawArrays(gl.TRIANGLES,0,3)
+ }
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);gl.useProgram(output.program);
+ for(const [slot,src,unit] of [[0,0,output.source],[2,2,output.soft],[3,3,output.wide],[5,4,output.halo]]){
+   gl.activeTexture(gl.TEXTURE0+slot);gl.bindTexture(gl.TEXTURE_2D,targets[src].t);gl.uniform1i(unit,slot)
+ }
+ gl.activeTexture(gl.TEXTURE6);gl.bindTexture(gl.TEXTURE_2D,hazeTarget.t);gl.uniform1i(output.distortion,6);
+ gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_2D,skyNoise);gl.uniform1i(output.skyNoise,7);
+ gl.uniform1i(output.atmosphere,fast?(Number.isFinite(window.movieTime)?2:1):0);
+ const warp=clamp(.245/height,.006,.046)*values.power;
+ gl.uniform2f(output.thermal,bend?warp*h/w:0,bend?warp:0);
+ gl.uniform2f(output.cloudShift,w/h,(mode==='demo'?frame/24:(window.movieTime??performance.now()*.001))*.026);
+ gl.uniform1f(output.exposure,1/exposureScale);gl.uniform1i(output.tone,4);
+ gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.activeTexture(gl.TEXTURE0);gl.bindVertexArray(null);gl.enable(gl.DEPTH_TEST);gl.useProgram(prog)
+}
+
+__AEROSOL__
+function render(){
+ if(!ready)return;
+ const vapor=density();
+ const fast=([53,54,56].includes(camID)||(camID>=9&&camID<=11)||values.power>.02||vapor>.009);
+ $('scene').classList.toggle('fast',fast);
+ gl.uniform1f(U.absBank,Math.abs(values.bank));gl.uniform1f(U.gain,exposureScale);gl.uniform1f(U.travel,rig.rate*rig.shutter*engineLoad(values));
+ gl.uniform4f(U.fx,values.mach,values.power,Math.min(1,1.35*vapor),engineLoad(values));
+ gl.uniform1f(U.clockT,mode==='demo'?frame/24:(window.movieTime??performance.now()*.001));
+
+ const changing=running||moving||pointers.size;
+ let device=Math.min(2,Math.max(devicePixelRatio||1,changing?1:engineLoad(values)>.001?1.25:1.66));
+ device=Math.min(device,Math.sqrt((changing?1830000:2550000)/Math.max(1,C.clientWidth*C.clientHeight)));
+ const w=Math.max(2,Math.round(C.clientWidth*device)),h=Math.max(2,Math.round(C.clientHeight*device));
+ if(C.width!==w||C.height!==h){C.width=w;C.height=h}
+ let D=[Math.sin(yaw)*Math.cos(el),Math.sin(el),Math.cos(yaw)*Math.cos(el)];
+ side=unit(cross([0,1,0],D));up=cross(D,side);
+ const v=views[camID];height=Math.max(v[4],v[3]*h/w)/zoom;
+ const a=mul(side,2*h/w/height),b=mul(up,2/height);
+ // Match the Cycles lens and camera position on the studio close-ups.
+ // Orthographic reference views and the parallel jet integrator stay unchanged.
+ const lens=fast||values.power>.001?0:({0:88,4:85,12:78,13:100,14:85,16:92,17:88,18:88,19:88,21:92,22:92,24:86,25:26,26:88,27:78,28:78,29:84,30:79,31:96,32:87,33:82,34:78,35:84,36:74,37:87,38:88,39:77,41:88,42:85,43:76,44:82,45:75,46:76,47:71,48:73,49:81,50:90,51:99,52:99,55:83,57:84,58:71,59:84,60:89,61:82,62:90,63:86,64:87,65:93,66:87,67:92,68:48,70:92,71:92,72:89,73:108,74:91,75:83}[camID]||0);
+ const distance=lens?v[3]*lens/36:55;
+ const near=Math.max(.2,distance*.08,distance-28),far=distance+41;
+ const z=lens?(far+near)/(far-near):0,offset=lens?-2*near*far/(distance*(far-near)):0;
+ const clipW=lens?mul(D,-1/distance):[0,0,0],c=lens?mul(clipW,z):mul(D,-1/40);
+ let focus=center;
+ if(camID>=16){
+   const t=values.bank*25*rad, [x,y]=v[2];
+   focus=add(center,[x*(Math.cos(t)-1)-y*Math.sin(t),x*Math.sin(t)+y*(Math.cos(t)-1),0]);
+ }
+ const pose=mode==='manual'?manualPose():animatedPose();
+ if(spread>0)for(const [id,shift] of plates){
+    pose[id]={...pose[id],translation:add(pose[id].translation,mul(shift,spread))}
+ }
+ function visit(i,M){
+  world[i]=mm(M,local(pose[i]));for(const j of g.nodes[i].children||[])visit(j,world[i])
+ }
+ for(let i of g.scenes[g.scene||0].nodes)visit(i,I);
+ if(camID===53&&values[shotKeys[pick13]]<1){
+   const t=values[shotKeys[pick13]];
+   focus=add(loc13(world[dartIds[pick13]]),add(sub(center,v[2]),[0,.143,-.62*clamp((t-.24)*5,0,1)-(cue13?Math.max(0,t-.831)*34:0)]));
+ }
+ localLight13();
+ const vp=[a[0],b[0],c[0],clipW[0],a[1],b[1],c[1],clipW[1],a[2],b[2],c[2],clipW[2],
+           -dot(a,focus),-dot(b,focus),z+offset-dot(c,focus),1-dot(clipW,focus)];
+ gl.uniformMatrix4fv(U.vp,false,vp);gl.uniform3fv(U.eye,add(focus,mul(D,distance)));
+ const [L,R]=sweeps.map(s=>world[s.id]);
+ gl.uniform3fv(U.leftCore,L.subarray(12,15));gl.uniform3fv(U.rightCore,R.subarray(12,15));
+ gl.uniform3fv(U.axis,unit(Array.from(L.subarray(8,11))));
+ aimLight(focus);if(dirtyShadow)cast(pose);
+ drawTarget(w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ gl.disable(gl.BLEND);gl.depthMask(true);paint(opaque,pose);
+ gl.enable(gl.BLEND);gl.depthMask(false);
+ gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+ if(engineLoad(values)>.07)paint(sweeps,pose);
+ paint(glass,pose);
+ if(vapor>.001)paint(clouds,pose);
+ if(values.power>.001)jets(vp,D);
+ actionLight(vp,D);
+ const bend=heatEnabled&&values.power>.005;
+ if(bend){
+   gl.bindFramebuffer(gl.FRAMEBUFFER,hazeFB);gl.clear(gl.COLOR_BUFFER_BIT);
+   jets(vp,D,true)
+ }
+ gl.depthMask(true);display(w,h,fast,bend)
+}
+function request(){if(!requested){requested=true;requestAnimationFrame(tick)}}
+const pointers=new Map();
+C.oncontextmenu=e=>e.preventDefault();
+C.onpointerdown=e=>{C.setPointerCapture(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY])};
+C.onpointerup=C.onpointercancel=C.onlostpointercapture=e=>{pointers.delete(e.pointerId);request()};
+C.onpointermove=e=>{
+ let prev=pointers.get(e.pointerId);if(!prev)return;
+ let cur=[e.clientX,e.clientY],dx=cur[0]-prev[0],dy=cur[1]-prev[1];
+ pointers.set(e.pointerId,cur);follow=false;
+ if(pointers.size===2){
+  const other=Array.from(pointers.values()).find(p=>p!==cur);
+  zoom=clamp(zoom*Math.hypot(...sub(cur,other))/Math.max(1,Math.hypot(...sub(prev,other))),.32,8)
+ }else if(e.buttons&6||e.shiftKey){
+  center=add(center,mul(sub(mul(up,dy),mul(side,dx)),height/C.clientHeight))
+ }else{yaw-=dx*.007;el=clamp(el+dy*.007,-1.569,1.569)}
+ request()
+};
+C.onwheel=e=>{e.preventDefault();follow=false;zoom=clamp(zoom*Math.exp(-e.deltaY*.0015),.32,8);request()};
+$("home").onclick=()=>{follow=true;view(camID)};
+C.ondblclick=()=>view(camID);
+$('inspect').onclick=()=>{follow=false;view(camID===12?0:12)};
+function setLight(n){
+ lightMode=n;$('sun').textContent='◐　'+lights[n][0];request()
+}
+$('sun').onclick=()=>setLight((lightMode+1)%lights.length);
+
+
+const groups=[
+ ['飞行',1,['roll','pitch','yaw','flap','brake','bank'],[
+  ['左转',{roll:-.96,yaw:-.85,bank:-.57,pitch:.22}],
+  ['右转',{roll:.96,yaw:.85,bank:.57,pitch:.22}],
+  ['进近',{pitch:.27,flap:.91,brake:.67}]],
+  '在「结构近景」切换主翼根与垂尾的内外侧视角。拖动偏航观察方向舵，拖动俯仰和滚转观察鸭翼。'],
+ ['起落架',2,['gear','steer','spin','squat'],[
+  ['收起',{}],['放下',{gear:1}],['滑行',{gear:1,steer:-.82,squat:.63,spin:1.14}]],
+  '在剪式扭力臂近景中拖动减震压缩，观察两支连杆沿共用销轴折叠。前轮转向和压缩会自动放下起落架。'],
+ ['座舱',3,['canopy'],[
+  ['关闭',{}],['半开',{canopy:.5}],['全开',{canopy:1}]],
+  '选择「舱内鳍片」从驾驶舱向前看。切到「半锥侧面」或「前罩俯视」检查黑色金属外罩。'],
+ ['喷口',4,['irisL','tiltL','panL','irisR','tiltR','panR'],[
+  ['收束',{irisL:0,irisR:0}],['扩张',{irisL:1,irisR:1}],['差动',{irisL:.98,irisR:.08,tiltL:.84,tiltR:-.8,panL:-.51,panR:.63}]],
+  '左右以飞行员的朝向为准。开度为 0% 时，喷口收至最小工作口径。'],
+ ['特效',9,['mach','power','vapor'],[
+  ['亚音速',{mach:.57,power:.46,vapor:1}],
+  ['跨音速',{mach:1.035,power:.97,vapor:1}],
+  ['超音速',{mach:1.78,power:1,vapor:1}]],
+  '速度影响马赫环间距，加力控制焰流强度。切换热流扭曲，观察尾焰两侧和末端的云层。湿度为零时凝结云消失。'],
+ ['引擎',13,['rpm'],[
+  ['怠速',{rpm:.26}],['巡航',{rpm:.68}],['全推力',{rpm:1}]],
+  '转速升高时，尾喷深处的叶片会逐渐模糊，内壁随之变亮。飞行速度和加力也会带动涡轮。'],
+ ['挂载',51,['bay'],[], '选择弹位后可单发跟拍。连发依次展示剩余挂载。拖动进度可暂停并检查动作，复装可恢复满载。'],
+ ['激光',56,['opticL','opticR','burst'],[
+  ['收起',{ }],['滑门全开',{opticL:.46,opticR:.46}],['完全展开',{opticL:1,opticR:1}]],
+  '滑门先内沉，再向上滑入蒙皮下方。46% 时门板收妥，继续拖动即可升起镜组。脉冲演示结束后自动收回并关门。']
+];
+const names={bay:'机腹舱门',opticL:'左侧展开',opticR:'右侧展开',burst:'脉冲进度',rpm:'发动机转速',mach:'飞行速度',power:'加力喷流',vapor:'凝结云 · 湿度',
+ roll:'滚转 · 差动副翼',pitch:'俯仰 · 鸭翼与升降副翼',yaw:'偏航 · 双方向舵',flap:'襟翼',brake:'扰流板',bank:'机身侧倾',
+ gear:'起落架收放',steer:'前轮转向',spin:'主轮转数',squat:'减震压缩',canopy:'舱盖开启角',
+ irisL:'左喷口 · 开度',tiltL:'左喷口 · 上下',panL:'左喷口 · 左右',
+ irisR:'右喷口 · 开度',tiltR:'右喷口 · 上下',panR:'右喷口 · 左右'
+};
+const angles={bay:89,bank:25,steer:36,canopy:40,tiltL:15,tiltR:15,panL:13,panR:13};
+function valueText(k,x){
+ if(k.startsWith('optic')){
+   const phase=x<=.001?'闭合':x<=.13?'下沉':x<.459?'内滑':x<.475?'门已开':x<.81?'升降':x<.999?'伸缩':'就位';
+   return phase+' · '+Math.round(x*100)+'%'
+ }
+ if(k==='rpm')return Math.round(engineLoad(values)*rig.rpm)+' rpm · '+Math.round(engineLoad(values)*100)+'%';
+ if(k==='mach')return 'M '+(Math.round(x*100)/100).toFixed(2);
+ if(k==='spin')return x.toFixed(2)+' 圈';
+ return angles[k]?+(x*angles[k]).toFixed(1)+'°':Math.round(x*100)+'%'
+}
+const controls={},tabs=[],panes=[],presets=[];
+let linked,active=0,moving=null;
+function engineTarget(rpm){
+ const iris=.52+.46*rpm;
+ return {rpm,mach:0,power:0,irisL:iris,irisR:iris,tiltL:0,panL:0,tiltR:0,panR:0,bank:0,roll:0}
+}
+function openGroup(i,focus=true){
+ if(focus&&i!==7&&active===7){
+    if(values.burst||cue13?.type==='laser')resetLight();
+    else if(moving||values.opticL||values.opticR)manual({opticL:0,opticR:0})
+ }
+ if(focus&&i===7&&active!==7)manual({...defaults,...Object.fromEntries(shotKeys.map(k=>[k,values[k]>.01?1:0]))});
+ if(focus&&i===6){pick13=0;if(mode==='demo')manual({...defaults});}
+ active=i;
+ tabs.forEach((b,j)=>{b.classList.toggle('on',i===j);panes[j].classList.toggle('on',i===j)});
+ if(focus){follow=false;view(groups[i][1])}
+ if(focus&&i===6)preset({bay:1,gear:0,canopy:0,bank:0,burst:0},6);
+ if(focus&&i===5){
+   const load=engineLoad(values);
+   preset(engineTarget(load>.01?load:.68),5)
+ }
+ if(focus&&i===3&&!running&&engineLoad(values)<.01)preset({rpm:.63},5);
+ if(focus&&i===4&&values.power<.002&&!running){
+   preset({rpm:0,mach:1.035,power:.97,vapor:1,irisL:.94,irisR:.94,canopy:0,gear:0,bank:0,roll:0,flap:0,brake:0},4)
+ }
+}
+function manual(changes){
+ if(mode==='demo'){phase=demoPhase(frame);previousLoad=engineLoad(values);lastRotorTime=performance.now()}
+ stop();mode='manual';frame=0;lastCut=-1;
+ Object.assign(values,changes);
+ $('phase').textContent='手动';refresh();request()
+}
+function preset(target,i){
+ const before={...values};
+ manual({});
+ if(window.matchMedia('(prefers-reduced-motion: reduce)').matches)return manual(target);
+ moving={before,target,at:performance.now(),duration:[670,1280,930,700,1150,1450,1030,1120][i]};
+ request()
+}
+const detailSets=[
+ ['翼根与垂尾',0,[73,74,75,76,77,70,71,72]],
+ ['激光与滑门',7,[56,39,55,62,63,64]],
+ ['机腹挂舱',6,[51,52,60,61,53,54]],
+ ['机身与覆盖甲',0,[65,66,59,40,50,49,23,27,28]],
+ ['散热组件',0,[29,41,42,43,30,44,45,37]],
+ ['座舱与舱盖',2,[67,69,68,57,58,24,25,26]],
+ ['起落架与轮舱',1,[46,48,47,31,32,33]],
+ ['翼面与舵机',0,[34,35,38]],
+ ['发动机',3,[36]]
+];
+for(const [label,group,ids] of detailSets){
+ const section=elem($('details'),'optgroup');section.label=label;
+ for(const id of ids){
+  const option=elem(section,'option','',views[id][0]);option.value=String(id);option.dataset.group=id===76?3:group;
+ }
+}
+$('details').onchange=()=>{
+ const option=$('details').selectedOptions[0];
+ if(!option.value){follow=false;view(0);return}
+ const id=Number(option.value),i=Number(option.dataset.group);
+ follow=false;openGroup(i,false);view(id);
+ const target={...defaults};
+ if(values.burst||cue13?.type==='laser')manual({burst:0});
+ if(id===55||id===63)target.opticL=1;
+ if(id===62)target.opticR=1;
+ if(id===64)target.opticL=.304;
+ if(i===6&&[51,52,53,54,60,61].includes(id))target.bay=1;
+ if(id===61)for(let j=0;j<3;j++)target[shotKeys[j]]=1;
+ if(id===53)pick13=0;
+ if(shotKeys.some(k=>values[k]>0)||id===61)manual({...Object.fromEntries(shotKeys.map(k=>[k,target[k]])),burst:0});
+ if(i===1)target.gear=1;
+ if(i===2&&id<67)target.canopy=1;
+ if(id===34)target.brake=1;
+ if(id===35)target.flap=1;
+ if(id===36)Object.assign(target,{rpm:.56,irisL:.8,irisR:.8});
+ if(id===38)target.yaw=.95;
+ preset(target,i);
+};
+function inputValue(k,x){
+ if(k==='burst'||k.startsWith('optic')){
+    if(!opticViews.includes(camID))view(56);
+    if(k==='burst'){
+       if(!x)return manual({burst:0});
+       const dual=values.opticL<.995&&values.opticR<.995;
+       return manual({burst:x,opticL:dual?1:values.opticL,opticR:dual?1:values.opticR})
+    }
+    return manual({[k]:x,burst:0})
+ }
+ if(k==='bay'&&![51,52,53,54,60,61].includes(camID))view(51);
+ const changes=k==='rpm'?engineTarget(x):{[k]:x};
+ if(groups[0][2].includes(k)&&x!==0&&engineLoad(values)<.01)changes.rpm=.66;
+ if(k==='mach'||k==='power')changes.rpm=0;
+ if(k==='mach'&&$('couple').checked){
+    changes.power=clamp(x*.98,0,1);changes.irisL=changes.irisR=clamp(.22+.72*x,.22,1);
+ }
+ if(k==='power')$('couple').checked=false;
+ if(['steer','squat'].includes(k)&&x!==0)changes.gear=1;
+ if(linked.checked&&groups[3][2].includes(k))changes[k.slice(0,-1)+(k.endsWith('L')?'R':'L')]=x;
+ manual(changes)
+}
+__DISPLAY__
+groups.forEach(([title,cam,ids,states,hint],i)=>{
+ let tab=elem($('tabs'),'button','',title);tabs.push(tab);tab.onclick=()=>openGroup(i);
+ const pane=elem($('panes'),'div','pane');panes.push(pane);
+ if(i===6){build13(pane);elem(pane,'p','small',hint);return}
+ const row=elem(pane,'div','presets');
+ for(const [name,config] of states){
+  const b=elem(row,'button','',name),target=Object.fromEntries(ids.map(k=>[k,config[k]??defaults[k]]));
+  b.onclick=()=>{
+    if(i===7&&values.burst)manual({burst:0});
+    if(i===3&&name==='差动')linked.checked=false;
+    if(i===4){
+      $('couple').checked=true;follow=false;view(name==='亚音速'?10:name==='超音速'?11:9);
+      const iris=name==='亚音速'?.42:.97;
+      preset({...target,rpm:0,irisL:iris,irisR:iris,canopy:0,gear:0,flap:0,brake:0,bank:0,roll:0,panL:0,panR:0,tiltL:0,tiltR:0},4)
+    }else if(i===5)preset(engineTarget(target.rpm),5);
+    else if(i===0)preset({...target,rpm:name==='进近'?.42:Math.max(.66,values.rpm)},0);
+    else if(i===1&&name==='滑行')preset({...target,rpm:.26,mach:0,power:0},1);
+    else preset(target,i)
+  };
+  presets.push({b,target})
+ }
+ if(i===4){
+  const lab=elem(pane,'label','paired');const chk=elem(lab,'input');chk.type='checkbox';chk.id='couple';chk.checked=true;lab.append('速度联动加力和喷口开度')
+ }
+ if(i===3){
+  const label=elem(pane,'label','paired');linked=elem(label,'input');linked.type='checkbox';
+  label.append('同步左右喷口');linked.onchange=()=>{if(linked.checked)manual({irisR:values.irisL,tiltR:values.tiltL,panR:values.panL})}
+ }
+ if(i===0){
+   const roots=elem(pane,'div','presets joint-views');
+   for(const [id,label] of [[70,'主翼根'],[73,'垂尾根'],[74,'检修侧板']]){
+     const button=elem(roots,'button','',label);button.dataset.cameraView=id;
+     button.onclick=()=>{follow=false;view(id)}
+   }
+   const brief=elem(pane,'div','row joint-title','鸭翼视角');
+   elem(brief,'span','value').id='incidence';
+   const bar=elem(pane,'div','presets joint-views');
+   for(const id of [17,20,18,22,19,21]){
+     const button=elem(bar,'button','',views[id][0]);button.dataset.cameraView=id;
+     button.onclick=()=>{follow=false;view(id)}
+   }
+ }
+ ids.forEach(k=>{
+  const [lo,hi,d]=rig.tables[k],div=elem(pane,'div','control');
+  const row=elem(div,'div','row'),label=elem(row,'label','',names[k]);label.htmlFor=k;
+  const btn=elem(row,'button','value');btn.title='恢复中位';btn.setAttribute('aria-label',names[k]+'复位');
+  const input=elem(div,'input');Object.assign(input,{type:'range',id:k,min:lo,max:hi,step:k==='spin'?.01:.001,value:d});
+  input.oninput=()=>inputValue(k,+input.value);
+  btn.onclick=input.ondblclick=()=>inputValue(k,d);
+  controls[k]={input,btn}
+ });
+ if(i===7){
+   pane.id='optics';
+   const bar=elem(pane,'div','presets');
+   for(const [label,id] of [['左侧',55],['双侧',56],['右侧',62],['镜组',63],['滑门半开',64],['闭合侧视',39]]){
+      const b=elem(bar,'button','',label);b.dataset.cameraView=id;b.onclick=()=>{
+        follow=false;view(id);if(cue13?.type==='laser')return;
+        if(id===39)return preset({burst:0,opticL:0,opticR:0},7);
+        if(id===63)return preset({burst:0,opticL:1},7);
+        if(id===64)return preset({burst:0,opticL:.304},7)
+      }
+   }
+   const b=elem(pane,'button','launch','脉冲演示');b.id='fire';b.onclick=cycleLaser
+ }
+ if(i===4){
+   const row=elem(pane,'div','presets');
+   for(const [name,id] of [['机尾近景',10],['机身侧面',9],['后方掠过',11]]){
+      const b=elem(row,'button','',name);b.dataset.cameraView=id;b.onclick=()=>{follow=false;view(id)}
+   }
+   const dist=elem(pane,'label','paired');const on=elem(dist,'input');on.type='checkbox';on.id='thermal';on.checked=true;
+   dist.append('热流扭曲');dist.style.marginBottom='16px';
+   on.onchange=()=>{heatEnabled=on.checked;request()};
+   const btn=elem(pane,'button','launch','▶　播放加速段');btn.id='launch';
+   btn.onclick=()=>{stop();lastCut=-1;follow=true;seek(432);play()}
+   const off=elem(pane,'button','off','关闭特效');off.onclick=()=>{manual({rpm:0,mach:0,power:0,vapor:0});view(0)}
+ }
+ if(i===2){
+   const row=elem(pane,'div','presets');
+   for(const [id,name] of [[15,'座舱侧面'],[16,'前罩特写'],[3,'开合全景'],[67,'半锥侧面'],[69,'前罩俯视'],[68,'舱内鳍片']]){
+     const b=elem(row,'button','',name);b.dataset.cameraView=id;
+     b.onclick=()=>{follow=false;view(id)}
+   }
+ }
+ if(i===5){
+   const row=elem(pane,'div','presets');
+   for(const id of [13,14,4]){
+      const b=elem(row,'button','',id===4?'喷口全景':views[id][0]);
+      b.dataset.cameraView=id;b.onclick=()=>{follow=false;view(id)}
+   }
+   const ignition=elem(pane,'button','launch','启动发动机');ignition.id='ignition';
+   ignition.onclick=()=>preset(engineTarget(engineLoad(values)>.001?0:.68),5)
+ }
+ elem(pane,'p','small',hint)
+});
+function line(el,x,min,max){
+ const pct=(x-min)/(max-min)*100,z=-min/(max-min)*100;
+ el.style.setProperty('--p1',Math.min(pct,z)+'%');el.style.setProperty('--p2',Math.max(pct,z)+'%')
+}
+function refresh(){
+ dirtyShadow=true;refresh13();
+ const p=values.pitch*17,d=values.roll*7;
+ const deg=v=>(v>.05?'+':'')+(+v.toFixed(1))+'°';
+ $('incidence').textContent='左 '+deg(p+d)+'　右 '+deg(p-d);
+ for(let k of keys){
+  if(!controls[k])continue;
+  const {input,btn}=controls[k],x=values[k],txt=valueText(k,x);
+  if(btn.textContent!==txt)btn.textContent=txt;
+  input.value=x;input.setAttribute('aria-valuetext',txt);line(input,x,+input.min,+input.max)
+ }
+ const motorText=(moving?.target?.rpm??engineLoad(values))>.001?'关闭发动机':'启动发动机';
+ if($('ignition').textContent!==motorText)$('ignition').textContent=motorText;
+ for(const {b,target} of presets)b.classList.toggle('on',Object.keys(target).every(k=>Math.abs(values[k]-target[k])<.001));
+ const tl=$("timeline");tl.value=frame;line(tl,frame,0,647);
+ $("clock").textContent='00:'+String(frame>=646.99?27:Math.floor(frame/24)).padStart(2,'0')+' / 00:27'
+}
+const cuts=[[0,'转弯',1,0],[12,'展开挂舱',51,6],[37,'导弹分离',54,6],[83,'激光与滑门',56,7],[147,'放轮与滑行',2,1],[216,'座舱开合',3,2],[288,'收轮',6,1],[337,'双发后视',14,5],[365,'涡轮升温',13,5],[411,'喷口矢量',4,3],[432,'点火加速',10,4],[506,'跨音速',9,4],[589,'超音速',11,4]];
+function seek(f){
+ cue13=null;
+ mode='demo';frame=clamp(f,0,647);
+ let cut=cuts.findLastIndex(row=>row[0]<=frame);
+ if(cut!==lastCut){
+  const [,name,id,group]=cuts[cut];lastCut=cut;
+  if(follow){view(id);openGroup(group,false)}
+  $('phase').textContent=name
+ }
+ const a=Math.floor(frame),vec=blend(rig.demo[a],rig.demo[Math.min(647,a+1)],frame-a);
+ keys.forEach((k,i)=>values[k]=vec[i]);refresh();request()
+}
+function stop(){
+ cue13=null;moving=null;running=false;$('state').textContent='播放演示';$('symbol').setAttribute('d','M13 10 23 16 13 22Z')
+}
+function play(){
+ if(running){stop();return}
+ if(mode==='manual'||frame>=647){frame=0;lastCut=-1;follow=true;mode='demo'}
+ cue13=null;moving=null;linked.checked=false;running=true;startTime=performance.now()-frame*1000/24;
+ $('symbol').setAttribute('d','M11 10H14V22H11Z M18 10H21V22H18Z');$('state').textContent='暂停演示';request()
+}
+function tick(now){
+ if(running){seek((now-startTime)*.024);if(frame>=647)stop()}
+ if(moving){
+  const {before,target,at,duration}=moving,t=clamp((now-at)/duration,0,1),u=t*t*(3-2*t);
+  for(const k in target)values[k]=before[k]+u*(target[k]-before[k]);
+  if(t>=1){Object.assign(values,target);moving=null}
+  refresh()
+ }
+ if(cue13)step13(now);
+ spinMotors(now);render();requested=false;
+ if(running||moving||cue13||(mode==='manual'&&engineLoad(values)>.001))request();else if(mode==='manual'&&(values.power>.003||density()>.003)&&!matchMedia('(prefers-reduced-motion: reduce)').matches)setTimeout(request,34)
+}
+$('timeline').oninput=e=>{stop();linked.checked=false;if(mode==='manual')follow=true;seek(+e.target.value)};
+$('play').onclick=play;
+$('reset').onclick=()=>{setLight(0);heatEnabled=$('thermal').checked=true;$('couple').checked=true;linked.checked=false;manual(defaults);phase=0;lastRotorTime=0;follow=true;openGroup(0,false);view(0);$('phase').textContent='待命'};
+window.addEventListener('keydown',e=>{
+ if(e.code==='Space'&&e.target===document.body){e.preventDefault();if(!e.repeat)play()}
+});
+if(matchMedia('(pointer: coarse)').matches)$('gesture').textContent='单指旋转　双指缩放';
+new ResizeObserver(request).observe(C);
+// Match the side selected in the comparison page on entry.
+const entryCamera=location.hash==='#fin-root'?73:location.hash==='#fin-inboard'?75:0;
+openGroup(0,false);view(entryCamera);refresh();
+await texturesReady;ready=true;render();$('notice').hidden=true;request()
+});
+</script></body></html>

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+SkyPass.html
+Hangar14/
+build/sim.html
+tests/*
+!tests/*.js
+!tests/*.cjs
+*.log
+*.tmp
+*.bak
+.DS_Store
+.env
+.env.*
+build/*/
+!build/gallery/

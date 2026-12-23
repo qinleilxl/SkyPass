@@ -1,0 +1,15 @@
+await click('start')
+await tap('c')
+await p.keyboard.down('Space')
+for(const view of [1,2,3,0,1]){
+ if((await state()).view!==view)await tap('c')
+ await p.waitForFunction(v=>qa.stats().view===v&&qa.stats().flash>.58,view,{timeout:3500})
+ const s=await state()
+ if(!s.deploy||s.phase!=='play'||s.id!==0)throw Error('failed to switch during fire')
+ console.log('firing',view,s.phase,s.deploy,s.flash)
+ if(view===1)await shot('gun-live')
+}
+await p.keyboard.up('Space')
+await p.waitForFunction(()=>!qa.stats().flash&&!qa.stats().deploy,null,{timeout:4100})
+await shot('gun-off')
+console.log('released and stowed')

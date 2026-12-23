@@ -1,0 +1,14 @@
+#tools{display:flex;align-items:center;gap:8px;border-top:1px solid #ffffff21;margin-top:18px;padding-top:18px}
+#tools .detail-picker{padding:0;gap:8px;flex:1}
+#tools button,#expand{font-size:12px;letter-spacing:0;border:1px solid #ffffff43;border-radius:5px;padding:8px;color:#d5d7d6}
+#tools button:hover,#expand:hover{color:white;background:#343a3c}
+#tools button[aria-pressed=true]{color:#ff936e;background:#ed663312;border-color:#e36b4680}
+#expand{display:none;position:fixed;right:16px;bottom:16px;background:#252726;z-index:4}
+.inGame #full,.clean aside,.clean header,.clean footer,.clean .anchor{display:none}
+.clean #expand{display:block}
+.clean main{display:block;height:100dvh;min-height:0}
+.clean #scene{height:100%}
+.clean #space{margin:0}
+#strike{margin-top:8px}
+#strike span{margin-left:10px;font:12px var(--mono)}
+.fast .footnote button:hover{color:white}

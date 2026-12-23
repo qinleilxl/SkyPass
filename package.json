@@ -1,0 +1,17 @@
+{
+  "name": "skypass-strait",
+  "version": "14.0.0",
+  "private": true,
+  "dependencies": {
+    "three": "0.180.0",
+    "esbuild": "0.25.11"
+  },
+  "scripts": {
+    "build": "node build.cjs",
+    "build:pages": "node build.cjs --pages",
+    "test": "node tests/check.cjs home"
+  },
+  "description": "SkyPass · 掠海行动 | Three.js flight game and interactive aircraft hangars",
+  "homepage": "https://qinleilxl.github.io/SkyPass/",
+  "license": "MIT"
+}

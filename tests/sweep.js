@@ -1,0 +1,5 @@
+const a=await p.evaluate(()=>sweep9())
+console.log('figures, by jet',a.counts)
+console.log('maximum inter-frame delta',Math.max(...a.motions.map(v=>v[4])))
+console.log('minimum largest deflection',Math.min(...a.motions.map(v=>v[3])))
+console.log(JSON.stringify(a.motions))

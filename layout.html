@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>SKYPASS · 掠海行动 14</title><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>__CSS__</style></head>
+<body>
+<canvas id="view"></canvas><canvas id="hud"></canvas>
+<div id="loading"><strong><i>SKYPASS</i></strong><p id="loadInfo">正在准备飞行甲板</p><b></b></div>
+<div id="menu" hidden>
+ <header class="titlebar">
+  <div class="brand"><svg viewBox="0 0 60 32" aria-hidden="true"><path d="M0 3 31 12 60 0 35 19 25 16Z" fill="#ff6337"/><path d="m9 15 20 6 21-10-20 20Z" fill="currentColor"/></svg><strong>SKYPASS</strong><span>掠海行动</span></div>
+  <nav class="tools" aria-label="飞行选项">
+   <button id="campaign" title="Y 选择战役"><svg viewBox="0 0 24 24"><path d="M5 22V3m0 1c6-4 9 3 15 0v10c-6 3-9-4-15 0"/></svg>战役</button>
+   <button id="pro" title="V 切换操控模式" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 16h14l2 4H3l2-4Zm6 0 2-8m-6 5H4"/><circle cx="14" cy="5.5" r="3"/></svg><b>标准<span>操控</span></b></button>
+   <button id="help" title="按键指南 H" aria-label="操作指南"><svg viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="2"/><path d="M4 9h2m2 0h2m2 0h2m2 0h3M4 12h2m2 0h2m2 0h2m2 0h3M7 15h10"/></svg><span>操作指南</span></button>
+   <button id="mute" title="声音 M" aria-label="音效开关"></button>
+   <button id="full" title="全屏" aria-label="全屏"><svg viewBox="0 0 24 24"><path d="M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5"/></svg></button>
+  </nav>
+ </header>
+ <section id="modelInfo" aria-label="当前机型">
+  <div class="overline"><b id="serial"></b><span id="idLabel"></span></div>
+  <h1 id="name"></h1>
+  <div id="role"></div>
+  <div id="figures"></div>
+  <div class="modelTools">
+   <button id="paint" title="切换战机涂装"><i aria-hidden="true"></i><span></span><svg viewBox="0 0 20 20"><path d="m7 4 6 6-6 6"/></svg></button>
+   <button id="exhibit" aria-keyshortcuts="J" aria-haspopup="dialog" title="J 打开战机展台"><svg viewBox="0 0 24 24"><path d="M12 2 22 7.4v9.2L12 22 2 16.6V7.4L12 2Zm0 10.7L2 7.4m10 5.3 10-5.3M12 12.7V22"/></svg>战机展台</button>
+  </div>
+ </section>
+ <div class="orbitHint"><svg viewBox="0 0 32 19"><path d="M26 13c2-1 4-2 4-4 0-3-6-5-14-5S2 6 2 9s6 5 14 5h4m-4-3 4 3-4 3"/></svg>拖动环视</div>
+ <footer id="footer">
+  <div class="fighter" aria-label="选择机型">
+   <button class="choice" id="switch0" aria-label="红隼"><svg viewBox="0 0 104 94" aria-hidden="true"><path d="M52 1Q56 10 57 24l13 10-11-1 3 6 38 28 2 5-32-6-5 5 12 13-13-3v6h-8l-4 5-4-5h-8v-6l-13 3 12-13-5-5-32 6 2-5 38-28 3-6-11 1 13-10Q48 10 52 1Z"/><path class="draft" d="M52 15q5 12 0 23-5-11 0-23M44 44l-3 22 10 10m9-32 3 22-10 10M7 68l27-6m63 6-27-6"/></svg><span>红隼<small>K-17</small></span></button>
+   <button class="choice" id="switch1" aria-label="蝠鲼"><svg viewBox="0 0 104 94" aria-hidden="true"><path d="M52 4C58 45 60 38 87 64Q100 77 103 89Q93 71 73 67Q64 65 60 76L57 76Q53 78 52 88Q51 78 47 76L44 76Q40 65 31 67Q11 71 1 89Q4 77 17 64C44 38 46 45 52 4Z"/><path class="draft" d="M52 21q3 10 0 16-3-6 0-16M46 44q-6 20-1 30 6-7 1-30m12 0q6 20 1 30-6-7-1-30M42 54 19 69M62 54l23 15"/></svg><span>蝠鲼<small>M-11</small></span></button>
+  </div>
+  <div class="mission">
+   <button id="prev" aria-label="上一模式"><svg viewBox="0 0 24 24"><path d="m16 4-8 8 8 8"/></svg></button>
+   <div><button id="mode" title="切换任务"><small></small><b></b></button><span id="description"></span></div>
+   <button id="next" aria-label="下一模式"><svg viewBox="0 0 24 24"><path d="m8 4 8 8-8 8"/></svg></button>
+  </div>
+  <div class="depart">
+   <button id="cold" title="I 从跑道启动"><svg viewBox="0 0 24 24"><path d="M9 3h6l6 18H3L9 3Zm3 1v3m0 3v3m0 3v4"/></svg>跑道启动</button>
+   <button class="launch" id="start" title="Enter 直接起飞">直接起飞<svg viewBox="0 0 32 18"><path d="M1 9h29m-8-8 8 8-8 8"/></svg></button>
+  </div>
+ </footer>
+</div>
+<div id="campaignSheet" hidden><section role="dialog" aria-label="战役选关"><header><button id="closeSheet">返回选机　×</button><small>战役 · 七章</small><h2>破浪行动</h2></header><div id="episodes"></div></section></div>
+<div id="director" hidden>
+ <div id="panTape"></div>
+ <header><strong>飞行回放</strong><span>拖动环视　滚轮变焦</span><button id="exitTape">退出回放　×</button></header>
+ <footer><button id="rollTape">暂停</button><input type="range" min="0" step="0.001" id="scrub" aria-label="回放进度"><small id="timecode"></small>
+ <select id="rate" aria-label="播放速度"><option value=".25">¼ ×</option><option value=".5">½ ×</option><option value="1">1 ×</option><option value="2">2 ×</option></select>
+ <button id="camTape">环绕</button></footer>
+</div>
+<div id="book" hidden></div>
+<div id="topGame" hidden><button id="figuresBtn" title="机动库 T">机动<kbd>T</kbd></button><button id="perspective" title="切换视角 C">视角<kbd>C</kbd></button><button id="pause" aria-label="暂停"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M6 3v12m6-12v12"/></svg></button></div>
+<div id="touch" hidden><div id="stick"><div></div></div><div class="group"><button data-key="KeyI">引擎</button><button data-key="KeyG">轮组</button><button data-key="KeyZ">滚转</button><button data-key="KeyH">返航</button><button id="touchB" data-key="KeyB">光刃</button><button data-key="KeyX">减速</button><button data-key="ShiftLeft">加速</button><button id="touchF" data-key="KeyF">导弹</button><button data-key="Space">开火</button></div></div>
+<div id="shade" hidden>
+<section id="dialog" role="dialog" aria-modal="true"><h2 id="headline"></h2><div id="message"></div>
+<div id="controls">
+ <div><span><kbd>W</kbd> <kbd>S</kbd></span>拉升 / 俯冲</div><div><span><kbd>A</kbd> <kbd>D</kbd></span>左倾 / 右倾转弯</div>
+ <div><span><kbd>Q</kbd> <kbd>E</kbd></span>方向微调</div><div><span><kbd>Shift</kbd> <kbd>X</kbd></span>加速 / 减速</div>
+ <div><span><kbd>空格</kbd></span>连射 / 锁定跟踪</div><div><span><kbd>F</kbd></span>导弹 / 重炮</div>
+ <div><span><kbd>C</kbd></span>切换四种视角</div><div><span><kbd>R</kbd></span>回正并拉起</div>
+ <div><span><kbd>T</kbd></span>机动库</div><div><span><kbd>0–9</kbd></span>快捷机动</div><div><span><kbd>Z</kbd></span>滚转规避</div><div><span><kbd>W + Z</kbd></span>垂直筋斗</div>
+ <div><span><kbd>Esc</kbd></span>暂停 / 继续</div><div><span><kbd>M</kbd></span>音效开关</div>
+<div><span><kbd>A/D + Z</kbd></span>桶滚</div><div><span><kbd>Q/E + Z</kbd></span>殷麦曼转弯</div>
+<div><span><kbd>V</kbd> <kbd>L</kbd></span>鼠标摇杆 / 低头</div><div><span><kbd>H</kbd> <kbd>G</kbd></span>返航 / 起落架</div>
+<div><span><kbd>I</kbd></span>引擎启停</div><div><span><kbd>B</kbd></span>光刃 / 锁定闪斩</div></div>
+<div class="actions"><button id="back">返回选机</button><button id="how">按键说明</button><button id="review">回放</button><button id="retry">重新挑战</button><button id="resume" class="launch">继续飞行</button><button class="launch" id="advance" hidden>下一关</button></div>
+</section></div>
+<section id="stand" role="dialog" aria-modal="true" aria-label="战机展台" data-dir="__STAND_PATH__" hidden>
+ <header>
+  <button id="standBack"><svg viewBox="0 0 24 24"><path d="M21 12H3m7-7-7 7 7 7"/></svg>返回选机<kbd>Esc</kbd></button>
+  <nav aria-label="选择展台机型"><button id="stand0">红隼</button><button id="stand1">蝠鲼</button></nav>
+  <div><button id="standFull" title="全屏展台" aria-label="全屏展台"></button><button id="standFly">直接起飞<svg viewBox="0 0 24 24"><path d="M4 17 20 7M8 5l12 2-3 11"/></svg></button></div>
+ </header>
+ <div id="exhibitSpace">
+  <div id="standProgress" role="status">
+   <div id="standMark" aria-hidden="true"></div>
+   <strong></strong><span></span><progress max="1"></progress>
+   <button id="standRetry" hidden>重新加载</button>
+  </div>
+ </div>
+</section>
+<script>__CODE__</script></body></html>
