@@ -29,7 +29,7 @@ npm run build:pages
 python3 -m http.server 8080 --bind 127.0.0.1 --directory dist
 ```
 
-打开 [本机预览](http://127.0.0.1:8080/)。网页版从相对路径读取二进制资源，需使用 HTTP 服务。初次载入游戏约 15 MiB，进入展台才会加载对应的精细模型。单独部署时将 `dist/` 的内容上传到静态网站根目录或子目录。
+打开 [本机预览](http://127.0.0.1:8080/)。网页版从相对路径读取二进制资源，需使用 HTTP 服务。初次载入游戏约 15 MiB，进入展台才会加载对应的精细模型。浏览器允许时，红隼与蝠鲼各自缓存约 55 和 65 MiB 的压缩数据。清除此站点的缓存可释放空间。单独部署时将 `dist/` 的内容上传到静态网站根目录或子目录。
 
 在自己的仓库中使用 GitHub Pages 时，进入 **Settings → Pages → Source** 选择 **GitHub Actions**。向 `main` 推送或手动运行 [Pages 工作流](.github/workflows/pages.yml) 即可构建并部署。站点仅发布 `dist/`。
 

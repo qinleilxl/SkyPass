@@ -8,6 +8,11 @@ const open=async (i,f)=>{
  await p.waitForFunction(i=>document.querySelector('#stand'+i).getAttribute('aria-pressed')==='true'&&document.querySelector('#standProgress').hidden,i,{timeout:150000})
  const s=await state()
  const frames=p.frames()
+ const timing=await frames[1].evaluate(()=>{
+  const files=performance.getEntriesByType('resource').filter(x=>x.name.endsWith('.bin'))
+  return {network:files.filter(x=>x.transferSize>0).length,httpCache:files.filter(x=>x.transferSize===0).length}
+ })
+ if(process.env.SITE_URL)console.log('Web assets',timing)
  expect(frames.length===2&&s.phase==='exhibition','single stand')
  console.log('stand',i,Date.now()-t,frames[1].url().split('/').pop(),await booth.locator('#views button').count())
 }

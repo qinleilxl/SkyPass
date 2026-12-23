@@ -25,8 +25,13 @@ function exhibit(publish,notice,id,name,files,values){
  for(const [i,path] of input.entries()){
    const bytes=fs.readFileSync(path),size=bytes.readUInt32LE(bytes.length-4)
    if(publish){
-     const {url,length}=publish(path,bytes)
-     fs.writeFileSync(stream,'<script type="application/octet-stream" data-archive="'+files[i]+'" data-url="../'+url+'" data-length="'+length+'" data-size="'+size+'"></script>\n')
+     // Size each immutable part for the ordinary HTTP cache. Browsers may
+     // decline to retain the full 50-65 MiB binary as a single response.
+     const block=2*1024*1024
+     for(let pos=0;pos<bytes.length;pos+=block){
+       const {url,length}=publish(path,bytes.subarray(pos,pos+block))
+       fs.writeFileSync(stream,'<script type="application/octet-stream" data-archive="'+files[i]+'" data-url="../'+url+'" data-length="'+length+'" data-size="'+size+'"></script>\n')
+     }
      continue
    }
    const chunk=1024*1024
