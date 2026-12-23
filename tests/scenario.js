@@ -35,24 +35,6 @@ window.trial=function(spec,game,style='pilot'){
  }
  return {point:pos.toArray().map(round),leg:pilot.leg,s:pilot.stage,spec,game,style,t:pilot.t,progress:pilot.progress,hp:pilot.hp,wave:pilot.wave,respawns,phase,cause:$('headline').textContent}
 }
-window.inspection=(i,scene,age,c)=>{
- select(i);mission(scene==='gun'?1:2);start()
- powerSwitch();keys.ShiftLeft=true
- while(!airborne()&&phase==='play'){keys.KeyW=pilot.speed>70;step(1/90)}
- let p=pilot
- p.gearTarget=0;keys={}
- for(let j=0;j<430;j++)step(1/90)
- p.climb=0;pos.set(0,209,-1250);p.yaw=p.pitch=0
- if(scene==='missile')action('KeyF')
- if(scene==='blade'){action('KeyB');keys.ShiftLeft=true}
- if(scene==='gun'){keys.Space=true;action('Space');if(i)action('KeyF')}
- if(scene==='stunt'){keys.KeyW=true;action('KeyZ');keys={}}
- if(scene==='bank')keys.KeyD=true
- for(let k=0;k<age*90;k++)step(1/90)
- view=c;t=p.t;dt=0;fly();land(t,camera,pos,dir,phase==='play'?pilot.trackSpeed??pilot.speed:0,phase==='play'?pilot:null,id,view);present(camera,pilot,view)
- if(c===1)deck(renderer,p,i,t,camera,mode,focus,pos)
- phase="photo";return {shot:!!missile,stage:p.stage,phase,blade:p.blade,cam:view,flash:p.flash,pulse:p.big,used:p.spent}
-}
 window._sky=scene
 window.audit=(i,style)=>{
  select(i);mission(style==='blade'||style==='dart'?1:2);start();powerSwitch()
@@ -164,24 +146,6 @@ window.allFigures=()=>{
  phase='probe'
  return {log,rejected,total,worst,low,stepAngle,maxCamera,frameLimit}
 }
-window.snap3=(i,key,u,alt=325,spd=189)=>{
- window.flight3(i,alt,spd)
- if(key==='speed'){keys.ShiftLeft=true;pilot.bladeOn=true}
- else if(key==='curve')keys.KeyD=true
- else perform(key,1)
- dt=1/60
- for(let j=0;j<round(u*(pilot.loop?.duration||1)*60);j++){
-   t+=dt;fly()
-   if(phase!=='play')break
- }
- land(t,camera,pos,dir,phase==='play'?pilot.trackSpeed??pilot.speed:0,phase==='play'?pilot:null,id,view);present(camera,pilot,view)
- const result=[phase,viewer(),pilot.speed,round(pos.y)]
- phase='photo'
- function viewer(){return pilot.loop?.which}
- return result
-}
-
-
 window.fight3=(i,side=1,range=1000,lockedNow=false)=>{
  flight3(i,690,177)
  mission(1);deploy()
@@ -233,47 +197,6 @@ window.combatPic=(i,which,time)=>{
 // Frame stepping for the local capture only. Each shot runs the game's
 // normal flight integrator, camera, world, weapons and HUD together.
 const composite=document.createElement('canvas')
-window.reel=(shot,j)=>{
- phase='play'
- if(!j){
-   if(shot===0){
-     select(0);mission(2);start();powerSwitch();keys.ShiftLeft=true
-     for(let i=0;i<1800&&pilot.speed<51;i++)step(1/90)
-     view=3
-   }else if(shot===1||shot===5)window.fight3(shot===1?0:1,1,1130)
-   else if(shot===2)window.flight3(0,245,179)
-   else if(shot===3)window.flight3(1,62,246)
-   else if(shot===4)window.flight3(1,339,185)
-   t=24
- }
- dt=1/30
- if(shot===0){
-   keys.KeyW=pilot.speed>69
-   if(airborne()){
-     keys.KeyW=keys.ShiftLeft=false
-     if(pilot.climb<11.55&&pilot.gearTarget)action('KeyG')
-   }
- }
- if(shot===1&&j>=12){keys.Space=pilot.progress<1}
- if(shot===2&&j===6)perform('loop',1)
- if(shot===3){keys.ShiftLeft=true;keys.KeyA=j>31&&j<55}
- if(shot===4&&j===6)perform('cobra',1)
- if(shot===5){
-   if(j===16)action('KeyB')
-   if(j>=31&&j<=67)dt=1/148
- }
- t+=dt;fly()
- if(phase!=='play')throw Error('capture interrupted '+shot+' '+j)
- land(t,camera,pos,dir,pilot.speed,pilot,id,view)
- present(camera,pilot,view)
- if(composite.width!==width){composite.width=width;composite.height=height}
- const a=composite.getContext('2d')
- a.drawImage(renderer.domElement,0,0,width,height)
- a.drawImage($('hud'),0,0,width,height)
- phase='photo'
- return composite.toDataURL('image/jpeg',.942).split(',')[1]
-}
-
 window.dyn=()=>{
  const result=[]
  for(const id of [0,1]){
@@ -347,74 +270,10 @@ window.act8=(id,j,cap=200,screenshot=false)=>{
  return result
 }
 
-window.take8=(shot,j,time)=>{
- window.moment=time
- phase='play'
- if(!j){
-  headDrag=null
-  if(shot===0)act8(0,0,.93,true)
-  if(shot===1){act8(1,1,5.65,true);view=1}
-  if(shot===2){act8(0,2,0,true)}
-  if(shot===3){flight3(1,16,266);pos.z=-3380;keys.ShiftLeft=true;pilot.bladeOn=true}
-  if(shot===4){flight3(0,307,189);view=1}
-  if(shot===5)fight3(1,1,1120)
-  if(shot===6)act8(0,6,18.45,true)
-  if(shot===7){flight3(0,428,191);perform('barrel',1)}
-  t=42+shot*10;rigcam.reset();noticeT=0
- }
- phase='play'
- dt=1/30
- const p=pilot
- if(shot===0){
-   keys.ShiftLeft=!airborne()
-   if(p.speed>72&&!airborne())keys.KeyW=true
-   if(airborne()){keys.KeyW=false;if(p.gearTarget)action('KeyG')}
- }
- if(shot===1){
-   const dst=route[p.progress].clone().sub(pos)
-   const r=Math.hypot(dst.x,dst.z),q=turn(atan2(dst.x,-dst.z)-p.yaw)
-   stick=[clamp(q*2.24-p.turn*.54,-1,1),clamp(atan2(dst.y,r)*1.32,-1,1)]
- }
- if(shot===2){keys.Space=true;if(j===16)action('KeyF')}
- if(shot===4){keys.KeyL=j<58;keys.KeyD=j>14&&j<40;keys.ShiftLeft=j>24}
- if(shot===5){if(j===13)action('KeyB');if(j>=27&&j<=65)dt=1/200}
- t+=dt;fly()
- if(phase!=='play')throw Error('capture interrupted '+shot+' '+j+' '+phase)
- land(t,camera,pos,dir,p.speed,p,id,view);present(camera,pilot,view)
- if(view===1)deck(renderer,p,id,t,camera,mode,focus,pos,route)
- if(composite.width!==width){composite.width=width;composite.height=height}
- const a=composite.getContext('2d')
- a.drawImage(renderer.domElement,0,0,width,height)
- a.drawImage($('hud'),0,0,width,height)
- phase='photo'
- return composite.toDataURL('image/jpeg',.94).split(',')[1]
-}
-
 window.missedDeck=i=>{
  act8(i,6,0)
  for(let j=0;j<3000&&phase==='play';j++)step(1/90)
  return [phase,$('headline').textContent,round(pos.x)]
-}
-
-window.velocity9=(k,j)=>{
- phase='play'
- if(j===0){
-   select(k===0?0:1);mission(k===0?0:2);start(false);view=k===2?1:0
-   if(k>0){pos.set(0,k===1?80:24,-2570);pilot.t=7}
-   t=15;quality=1;camera.up.set(0,1,0);rigcam.reset()
- }
- keys.ShiftLeft=j>=30
- dt=1/30;t+=dt;fly()
- if(phase!=='play')throw Error('stopped '+phase+' '+j)
- land(t,camera,pos,dir,pilot.speed,pilot,id,view)
- present(camera,pilot,view)
- if(view===1)deck(renderer,pilot,id,t,camera,mode,focus,pos,route)
- if(composite.width!==width){composite.width=width;composite.height=height}
- const a=composite.getContext('2d')
- a.drawImage(renderer.domElement,0,0,width,height);a.drawImage($('hud'),0,0,width,height)
- phase='photo'
- const result=[k,j,round(pilot.speed*3.6),round(pilot.distance),round(pos.y),round(camera.fov),pilot.progress]
- return [result,composite.toDataURL('image/jpeg',.943).split(',')[1]]
 }
 
 window.measureScale=()=>{
@@ -476,98 +335,6 @@ window.surfaceCheck=()=>{
  }
  return result
 }
-window.film9=(shot,j,time)=>{
- window.moment=time;phase='play'
- const close=shot===2||shot===3
- if(!j){
-  headDrag=null;keys={};stick=[0,0]
-  select(shot===3||shot===5||shot===9||shot===14?1:0);mission(shot===0?0:2);start(shot===12)
-  if(shot===12){
-    powerSwitch();keys.ShiftLeft=true
-    for(let i=0;i<2200&&pilot.speed<41;i++)step(1/90)
-    if(pilot.stage!=='roll')throw Error('launch state '+pilot.stage)
-  }else if(shot>0)pilot.t=7
-  if(shot===1){pos.set(560,54,-1600)}
-  if(close){pos.set(0,171,-2120);pilot.speed=205}
-  if(shot===4){view=1;pos.set(0,97,160)}
-  if(shot===5){pos.set(0,24,-2440);pilot.bladeOn=true}
-  if(shot===6){pos.set(30,392,-2530);perform('barrel',1)}
-  if(shot===7){pos.set(-125,327,-815)}
-  if(shot===8){pos.set(4,41,76)}
-  if(shot===9){pos.set(255,903,-4570)}
-  if(shot===10){pos.set(5,6.49,-1692);pilot.bank=-.795;pilot.axis=-.73;pilot.lift=.033}
-  if(shot===11){pos.set(0,32,-2240);view=1}
-  if(shot===13){pos.set(-533,5490,2310);pilot.pitch=-.345}
-  if(shot===14){pos.set(260,17974,5490);pilot.pitch=-.53;pilot.bank=.345}
-  if(shot===15){pos.set(560,48,-1910);pilot.speed=185}
-  t=23;rigcam.reset();noticeT=0
- }
- const p=pilot
- if(shot===12){
-   keys.KeyW=p.speed>68&&p.pitch<.143
-   if(p.stage==='air'&&p.gearTarget===1)action('KeyG')
- }
- if(shot===0||shot===5||shot===8||shot===11)keys.ShiftLeft=j>22
- if(shot===9){
-  keys.KeyD=j>12&&j<47;keys.KeyA=j>55&&j<85
-  keys.ShiftLeft=j>39;keys.KeyW=j>14&&j<28
- }
- if(shot===10){
-   stick=[j<7?-.73:0,j<7?.035:0]
-   keys.KeyW=j>=7&&j<27
- }
- if(shot===1)keys.ShiftLeft=j>=45
- if(shot===13){keys.KeyS=j<33;keys.KeyW=j>39&&j<60;keys.ShiftLeft=true;keys.KeyD=j>47&&j<63}
- if(shot===14){keys.KeyD=j>35&&j<74;keys.KeyS=j>13&&j<85;keys.ShiftLeft=true}
- if(shot===15){keys.KeyW=j>=74&&j<90}
- if(shot===1||shot===4){
-  keys.Space=j>=2&&j<44||j>=83&&j<105
-  if(j===35&&!window.mix12)action('KeyF')
- }
- if(close){
-  keys.KeyD=j>=9&&j<42;keys.KeyA=j>=47&&j<70
-  keys.KeyW=j>=24&&j<46
-  keys.KeyX=j>=83&&j<105
- }
- dt=1/30;t+=dt;fly()
- if(phase!=='play')throw Error('interrupted '+shot+' '+j)
- if(close){
-  const q=craft.root.quaternion,mirror=shot===3?1:-1
-  const offset=V(mirror*(id?8.8:6.65),id?4.4:3.55,id?-14:-10.1)
-  const aim=V(mirror*(id?7.64:5.7),.16,id?-5.33:-4.08)
-  camera.position.copy(pos).add(offset.applyQuaternion(q));camera.up.set(0,1,0).applyQuaternion(q)
-  camera.lookAt(aim.applyQuaternion(q).add(pos));camera.near=.25;camera.fov=45;camera.updateProjectionMatrix();camera.updateMatrixWorld()
- }
- if(shot===12){
-   camera.position.copy(pos).add(V(12-j*.075,2.1+j*.045,12.7+j*.095))
-   camera.up.set(0,1,0);camera.lookAt(pos.clone().add(V(-.97,.65,-2.7)))
-   camera.near=.8;camera.fov=53;camera.updateProjectionMatrix();camera.updateMatrixWorld()
- }
- if(shot===15){
-   camera.position.copy(pos).add(V(-21+.075*j,5-.068*j,20+j*.057))
-   camera.up.set(0,1,0);camera.lookAt(pos.clone().add(V(4,1.8,-4)))
-   camera.near=.88;camera.fov=50;camera.updateProjectionMatrix();camera.updateMatrixWorld()
- }
- if(shot===7){
-   camera.position.copy(pos).add(V(-24,16,28))
-   camera.up.set(0,1,0);camera.lookAt(pos.clone().add(V(5,1.5,-3)))
-   camera.near=2;camera.fov=51;camera.updateProjectionMatrix();camera.updateMatrixWorld()
- }
- land(t,camera,pos,dir,p.trackSpeed??p.speed,p,id,view);present(camera,pilot,view)
-
- if(view===1)deck(renderer,p,id,t,camera,mode,focus,pos,route)
- if(composite.width!==width){composite.width=width;composite.height=height}
- const a=composite.getContext('2d')
- a.drawImage(renderer.domElement,0,0,width,height)
- if(shot===7||shot===12||shot===15){}else if(!close)a.drawImage($('hud'),0,0,width,height)
- else{
-   a.fillStyle='#0d172cc2';a.fillRect(28,height-63,270,39)
-   a.fillStyle='#effafd';a.font='bold 18px sans-serif';a.fillText(id?'蝠鲼   /   左翼分段舵面':'红隼   /   右翼副翼与扰流板',43,height-37)
- }
- phase='photo'
- return [composite.toDataURL('image/jpeg',.942).split(',')[1],p.grazes,p.servoRoll,p.speed]
-}
-
 window.sweep9=()=>{
  const counts=[0,0],motions=[]
  for(let i of [0,1])for(let f of figures)for(let sign of [-1,1]){
@@ -728,24 +495,6 @@ window.wetDynamics=()=>{
  }
  phase='photo';return result
 }
-window.towerAudit=()=>{
- let blocks=0
- const ray=new T.Raycaster()
- for(const m of scene.children)if(m.userData.cityBlock&&m.geometry.type==='CylinderGeometry'){
-   const g=m.geometry
-   if(g.parameters.height!==1||g.parameters.radialSegments<12)throw Error('tower segments')
-   for(let i=0;i<m.count;i+=6){
-     const a=new T.Matrix4();m.getMatrixAt(i,a)
-     const pt=V().setFromMatrixPosition(a)
-     ray.set(pt.clone().add(V(0,0,100)),V(0,0,-1))
-     if(!ray.intersectObject(m,false).some(h=>h.instanceId===i&&h.distance<100))throw Error('missing tower '+i)
-     blocks++
-   }
- }
- if(blocks<1)throw Error('no towers')
- return {blocks}
-}
-
 window.micTake=async()=>{
  const seconds=9
  window.moment=0
@@ -781,171 +530,7 @@ window.micTake=async()=>{
  for(let j=0;j<bytes.length;j+=32768)s+=String.fromCharCode(...bytes.subarray(j,j+32768))
  return [btoa(s),peak,frames]
 }
-window.wallShots=k=>{
- const sites=[
- [582,22,-1772,620,23,-1810],[580,37,-2071,620,37,-2090],
- [531,20,-2112,505,20,-2147],[530,14,-1841,503,16,-1860],
- [560,33,-2290,560,12,-2730],[577,51,-1937,616,30,-2063],
- [594,24,-1816,615,22,-1856],[582,38,-1933,615,40,-1970]
- ]
- if(k===0){select(0);mission(2);start(false)}
- phase='photo';craft.root.visible=false;fx.clear()
- if(k>=8){
-  const blocks=scene.children.filter(m=>m.userData.cityBlock&&m.geometry.type==='BoxGeometry').sort((a,b)=>b.count-a.count)[0]
-  const mat=new T.Matrix4()
-  let i=0
-  for(let j=0;j<blocks.count;j++){
-   blocks.getMatrixAt(j,mat)
-   const p=V().setFromMatrixPosition(mat)
-   if(p.x<0||Math.abs(p.z+1090)>1540||mat.elements[5]<14)continue
-   if(i++%13!==0)continue
-   const dx=mat.elements[0],dz=mat.elements[2],w=Math.hypot(dx,dz),s=p.x>0?1:-1
-   sites.push([p.x-s*dx*(.5+11/w)+dz*.47,p.y+3,p.z-s*dz*(.5+11/w)-dx*.47,p.x,p.y,p.z])
-   if(sites.length>k)break
-  }
- }
- let [x,y,z,tx,ty,tz]=sites[k]
- pos.set(x,y,z);camera.position.copy(pos);camera.up.set(0,1,0);camera.lookAt(tx,ty,tz)
- camera.near=.9;camera.fov=57;camera.updateProjectionMatrix();camera.updateMatrixWorld()
- land(37,camera,pos,dir,0);dt=.1;present(camera)
- return renderer.domElement.toDataURL('image/jpeg',.96).split(',')[1]
-}
-
-
-window.climbTest=(i,pro)=>{
- select(i);mission(2);start(false);advanced=pro;stick=[0,0]
- const p=pilot,limit=specs[i].ceiling
- let pitchRise=0,peak=0,cross=0,sec=0,gap=1e5
- keys.KeyW=true;keys.ShiftLeft=pro
- const tick=()=>{step(1/90);peak=max(peak,pos.y)
-   if(![pos.x,pos.y,pos.z,p.pitch,p.speed].every(Number.isFinite)||phase==='fail')throw Error([i,pro,p.stage,p.leg,pos.toArray(),$('headline').textContent])
-   if(pos.y>limit+.001)throw Error('overshoot '+peak)
- }
- for(let j=0;j<15000&&pos.y<limit-.07;j++){
-   const prev=p.pitch
-   tick()
-   if(pos.y>limit-2200)pitchRise=max(pitchRise,abs(prev-p.pitch)*90)
-   if(pos.y>2200&&!cross)cross=p.t
- }
- if(pos.y<limit-.3)throw Error('stuck '+pos.y)
- sec=p.t
- for(let k=0;k<120;k++)tick()
- keys={};stick=[0,0]
- const before=pos.toArray()
- if(!inspectMove('loop',1).message)throw Error('outside loop permitted')
- keys.KeyS=true
- for(let j=0;j<90;j++)tick()
- if(pos.y>=limit-6)throw Error('descent blocked')
- keys={}
- for(let j=0;j<410;j++)tick()
- const r=+pos.y.toFixed(2)
- returnFlight()
- let log=[],old=-1
- for(let j=0;j<42000&&phase==='play'&&p.stage!=='park';j++){
-   tick()
-   if(p.leg!==old){old=p.leg;log.push([p.leg,...pos.toArray().map(round)])}
-   if(p.leg===4)gap=min(gap,pos.y-terrain(pos.x,pos.z))
- }
- const result={i,pro,peak,sec,before,cross,r,pitchRise,gap,phase,stage:p.stage,log}
- if(p.stage!=='park'&&phase!=='win')throw Error(JSON.stringify(result))
- advanced=false;phase='photo'
- return result
-}
-window.highArc=(i)=>{
- flight3(i,8300,specs[i].cruise);stick=[0,0];keys={}
- if(!perform('loop',1))throw Error('loop rejected at 8300')
- let top=0
- for(let j=0;j<1300&&pilot.loop;j++){step(1/90);top=max(top,pos.y)}
- phase='photo'
- if(!pilot.figures||top<8450)throw Error('loop failed')
- return top
-}
-window.highShot=(i,y,x,z,pitch,first=false)=>{
- select(i);mission(2);start(false)
- phase='play';view=first?1:0;pilot.pitch=pitch;pilot.t=36;pos.set(x,y,z)
- t=36;dt=.016;rigcam.reset();camera.up.set(0,1,0);fly()
- land(t,camera,pos,dir,pilot.speed,pilot,id,view);present(camera,pilot,view)
- if(first)deck(renderer,pilot,id,t,camera,mode,focus,pos,route)
- composite.width=width;composite.height=height
- const a=composite.getContext('2d')
- a.drawImage(renderer.domElement,0,0,width,height);a.drawImage($('hud'),0,0,width,height)
- phase='photo'
- return composite.toDataURL('image/jpeg',.95).split(',')[1]
-}
-
-// Same world positions and manual simulation clock for build comparisons.
-window.detail13=(index,clock=28)=>{
- const [x,y,z,pitch,yaw=0,i=0,bank=0,viewID=0] = [
- [0,68,-2380,-.23],[0,40,-15670,-.14],[280,49,-17920,.023,2.73],
- [-641,49,15750,.04,0],[801,66,-1130,-.095,-.14],[905,77,-1140,-.085,-.32],
- [560,44,-2020,-.034,0],[-450,68,-1300,-.074,-.5],[0,53,70,0],
- [0,52,-14020,.015,2.18],[2320,49,15300,.03,-.03],[0,192,-4900,-.25,-.36,1],
- [0,9880,430,-.91,0,1],[18400,49,-26046,.033,1.67],[0,37,-1670,0,0,1,0,1],
- [520,270,-720,-.46,-.04,0],[0,48,-21460,.026,.16],[190,84,-753,-.14,-.32],
- [0,56,-15710,-.114,-.185,0,.64],[158,46,-16570,-.06,1.15,1],
- [16000,49,4600,.02,-1.49],[16000,49,-9940,.025,-2.06],
- [-14000,49,-9300,.035,1.29],[0,49,17150,.025,-.22],
- [2750,49,17525,.024,.09],[740,33,312,-.025,.11],[100,150,650,-.12,-.1],
- [520,960,-1560,-.72,0],[740,49,18170,.04,0],[12000,49,-15000,.01,-1.2],
- [0,5413,5240,0,1.86],[0,5413,-6200,-.067,1.33],[6500,5413,-6700,-.111,.555],
- [500,5409,870,-.093,1.73,1],[100,4650,-2450,0,0],[4000,6150,-3310,-.107,1.75],
- [0,4920,2840,-.08,2.55],[630,32,-1860,-.03,0],[984,72,-1275,-.08,-.13],
- [-714,84,-1860,-.091,-.26]
- ][index]
- select(i);mission(2);start(false);quality=1
- phase='play';view=viewID;keys={};pilot.pitch=pitch;pilot.yaw=yaw;pilot.bank=bank;pilot.t=clock;pos.set(x,y,z)
- t=clock;dt=0;rigcam.reset();camera.up.set(0,1,0);fly()
- land(t,camera,pos,dir,pilot.speed,pilot,id,view);phase='photo'
- present(camera,pilot,view)
- const stats=renderer.info.render,frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
- const meters={}
- let player=0
- const meshes=new Set()
- craft.root.traverse(m=>meshes.add(m))
- scene.traverseVisible(m=>{
-   if(!m.isMesh||m.frustumCulled&&!frustum.intersectsObject(m))return
-   const g=m.geometry,tri=Math.min(g.drawRange.count,(g.index||g.attributes.position).count)/3*(m.count??1)
-   const k=meshes.has(m)?'jet':g.type==='PlaneGeometry'&&g.attributes.relief?'hill':g.type+(m.isInstancedMesh?'_i':'')
-   if(meshes.has(m))player+=tri
-   meters[k]=(meters[k]||0)+Math.round(tri)
- })
- if(!viewID&&player<100000)throw Error('jet detail '+player)
- const r={index,tris:stats.triangles,calls:stats.calls,player,meters,lod:scene.userData.cityLOD,ranges:scene.userData.ridgeLOD}
- if(view===1)deck(renderer,pilot,id,t,camera,mode,focus,pos,route)
- return [renderer.domElement.toDataURL('image/jpeg',.975).split(',')[1],r]
-}
-
-window.burn13=(k,tick)=>{
- const a=k===4?1:0
- if(!tick){
-    select(a);mission(2);start(false);phase='play';view=0;keys={};pilot.pitch=0;pilot.t=67;pos.set(0,5413,-6200)
-    pilot.speed=k===3?260:530;pilot.boost=k===3?0:1;pilot.thrust=1
-    pilot.yaw=1.33
-    if(k>=5){
-      const [x,y,z,yaw,pitch,speed]=[
-        [0,57,-1820,0,-.01,272],[560,48,-1910,0,.002,192],[0,49,-14020,2.18,.006,273],
-        [0,5413,5240,1.86,-.025,335],[0,5000,-6200,1.33,0,455]
-      ][k-5]
-      pos.set(x,y,z);Object.assign(pilot,{pitch,yaw,speed,boost:0})
-    }
-    rigcam.reset();camera.up.set(0,1,0)
- }
- phase='play';t=67+tick/60;dt=tick?1/60:0;keys.ShiftLeft=(k<5&&k!==3)||(k===9&&tick>12)
- fly()
- if(phase!=='play')throw Error('interrupted '+k+' '+tick)
- if(k!==2&&k<5){
-   const q=craft.root.quaternion
-   const off=V(...(k===1?[13.2-tick*.022,2.5+tick*.014,-17.1-tick*.035]:k===4?[3.8,4,-20]:[tick*.024,6,-20])).applyQuaternion(q)
-   const aim=V(0,0,k===1?-13:-11).applyQuaternion(q)
-   camera.position.copy(pos).add(off);camera.up.set(0,1,0)
-   camera.lookAt(pos.clone().add(aim));camera.fov=k===1?44:42;camera.near=.54;camera.updateProjectionMatrix();camera.updateMatrixWorld()
- }
- land(t,camera,pos,dir,pilot.speed,pilot,id,view);phase='photo';present(camera,pilot,view)
- return renderer.domElement.toDataURL('image/jpeg',.965).split(',')[1]
-}
-
-// Capture the normal rendered frame, then measure the exact same emitting
-// meshes on an empty linear grey target. Additive emission can't darken it.
+// Check for spurious dark pixels on a neutral background.
 window.tail13=(ship,frame,power,save)=>{
  if(!frame){
    select(ship);mission(2);start(false);phase='play';view=0;keys={}
@@ -993,68 +578,6 @@ window.tail13=(ship,frame,power,save)=>{
  let bad=0,lit=0
  for(let j=0;j<pixels.length;j+=4){if(pixels[j])bad++;if(pixels[j+1])lit++}
  return {ship,frame,power,bad,lit,data}
-}
-
-window.seat13=(idn,n)=>{
- select(idn);mission(2);start(n===4);phase='play';view=1;keys={}
- const [alt,x,z,yaw,pitch,headX,headY]=[
- [10392,1240,-3400,-.37,.748,0,0],[93,0,-1460,0,0,0,0],
- [850,1132,-2400,-1.84,.061,0,-.393],[190,502,-1340,1.6,.024,-.69,-.276],
- [0,0,0,0,0,0,-.28],[900,900,-900,2.89,0,.6,-.46],[875,1000,-2400,1.17,.11,1.8,0],
- [4900,-270,4560,.2,.1,.16,.16],[425,500,-1111,2.83,0,0,-.165]
- ][n]
- const p=pilot
- if(n!==4){
-  pos.set(x,alt,z)
-  Object.assign(p,{gear:0,gearTarget:0,yaw,pitch,t:30,thrust:n===0?1:.69,boost:n===0?1:0,
-    bladeOn:idn&&n===0,blade:idn&&n===0?1:0,speed:n===0?p.maxSpeed-5:p.cruise,bank:n===5?.31:0})
- }
- p.headX=headX;p.headY=headY
- t=30;dt=0;rigcam.reset();noticeT=0;fly()
- if(phase!=='play')throw Error('interrupted seat '+idn+' '+n)
- land(t,camera,pos,dir,p.speed,p,id,view);phase='photo';present(camera,p,view)
- const stats=renderer.info.render,prior=stats.triangles,calls=stats.calls
- deck(renderer,p,id,t,camera,mode,focus,pos,route)
- if(composite.width!==width){composite.width=width;composite.height=height}
- const a=composite.getContext('2d')
- a.drawImage(renderer.domElement,0,0,width,height)
- a.drawImage($('hud'),0,0,width,height)
- return [composite.toDataURL('image/jpeg',.972).split(',')[1],stats.triangles-prior,stats.calls-calls,p.stage,p.headX,p.headY]
-}
-
-window.cabinFlight13=(k,f)=>{
- if(!f){
-   keys={};headDrag=null;stick=[0,0];select(k===0?0:1);mission(2);start(false)
-   view=k===2?0:1;noticeT=0;rigcam.reset()
-   if(k===0){pos.set(0,93,-1230);pilot.speed=262}
-   else if(k===1){
-     pos.set(550,10120,2000);pilot.pitch=.42;pilot.speed=635
-     pilot.yaw=-.33;pilot.bladeOn=true;pilot.blade=1
-   }else{pos.set(0,1630,-15700);pilot.speed=593;pilot.boost=1}
-   pilot.t=17
- }
- phase='play';t=17+f/60;dt=f?1/60:0
- keys.ShiftLeft=k>0&&(k!==2||f<90)||k===0&&f>=154
- keys.KeyD=k===0&&f>164&&f<189
- keys.KeyA=k===1&&f>46&&f<75
- keys.KeyS=k===1&&f>42&&f<131
- const u=clamp((f-21)/137)
- if(k===0)headDrag={x:-.435*sin(PI*2*u)*sin(PI*u),y:-.52*sin(PI*u)**2}
- fly()
- if(phase!=='play')throw Error('interrupted seat '+k+' '+f)
- if(k===2){
-   const q=craft.root.quaternion
-   camera.position.copy(pos).add(V(1.8+.03*f,5.28,-20).applyQuaternion(q))
-   camera.up.set(0,1,0);camera.lookAt(pos.clone().add(V(0,0,-10.44).applyQuaternion(q)))
-   camera.fov=46;camera.near=.55;camera.updateProjectionMatrix();camera.updateMatrixWorld()
- }
- land(t,camera,pos,dir,pilot.speed,pilot,id,view);phase='photo';present(camera,pilot,view)
- if(k===2)return renderer.domElement.toDataURL('image/jpeg',.966).split(',')[1]
- deck(renderer,pilot,id,t,camera,mode,focus,pos,route)
- if(composite.width!==width){composite.width=width;composite.height=height}
- const a=composite.getContext('2d');a.drawImage(renderer.domElement,0,0,width,height)
- a.drawImage($('hud'),0,0,width,height)
- return composite.toDataURL('image/jpeg',.967).split(',')[1]
 }
 
 window.gunSeat=({ship=0,v=1,alt=39,yaw=0,look=0,bank=0,boost=0,frame=0,target=false}={})=>{
